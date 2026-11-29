@@ -685,6 +685,21 @@ final class CoreFlowsTests: XCTestCase {
         XCTAssertTrue(titles.contains("Show or hide earlier messages"))
     }
 
+    func testCopyEmailAddressCopiesTheBareAddress() {
+        let m = Message(id: "c1", threadId: "t-copy", account: me, from: "Jane Doe <jane@example.com>",
+                        to: "Sam <sam@northwind.co>, JANE@example.com", cc: "lee@acme.com", subject: "Hi", date: Date(), labelIds: ["INBOX"], text: "x")
+        XCTAssertEqual(store.copyableAddresses(m).map(\.email), ["jane@example.com", "sam@northwind.co", "lee@acme.com"],
+                       "right-click on the header offers From, To and Cc once each, bare addresses only")
+        store.copyAddress("jane@example.com")
+        XCTAssertEqual(store.banner, "Copied jane@example.com.")
+        let c = store.allConversations.first { $0.messages.count > 1 }!
+        store.selectedID = c.id
+        let sender = parseAddresses(c.latest.from).first!.email
+        store.banner = nil
+        store.commands.first { $0.title == "Copy sender address: \(sender)" }!.run()
+        XCTAssertEqual(store.banner, "Copied \(sender).", "⌘K → Copy sender address")
+    }
+
     func testRContinuesYourDraftInsteadOfStartingAnother() {
         let c = store.allConversations.first { $0.messages.count > 1 }!
         let draft = Message(id: "d1", threadId: c.threadId, account: me, from: me, to: "sam@northwind.co", subject: "Re: x",

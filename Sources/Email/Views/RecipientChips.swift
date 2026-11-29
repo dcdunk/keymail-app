@@ -71,6 +71,7 @@ struct RecipientChips: View {
                 .font(.scaled(.callout)).padding(.leading, 3).padding(.trailing, 3).padding(.vertical, 2)
                 .background(Capsule().fill(a.email.contains("@") ? Color.primary.opacity(0.07) : Color.red.opacity(0.15)))
                 .help(a.email)
+                .contextMenu { if a.email.contains("@") { Button("Copy Email Address") { store.copyAddress(a.email) } } }
             }
             TextField(committed.isEmpty ? placeholder : "", text: token)
                 .textFieldStyle(.plain).focused(focus, equals: field)

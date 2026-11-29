@@ -3,6 +3,18 @@ import EmailCore
 
 /// Keyboard and ⌘K paths for everything in an open conversation that used to need a click.
 extension AppStore {
+    /// Puts just the bare address (no display name) on the clipboard, ready to paste.
+    func copyAddress(_ email: String) {
+        if !AppFlavor.isTesting { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(email, forType: .string) }
+        banner = "Copied \(email)."
+    }
+
+    /// Everyone on an email (From, To, Cc), once each, for the header's right-click "Copy Email Address" menu.
+    func copyableAddresses(_ m: Message) -> [Address] {
+        var seen = Set<String>()
+        return parseAddresses([m.from, m.to, m.cc].joined(separator: ",")).filter { $0.email.contains("@") && seen.insert($0.email.lowercased()).inserted }
+    }
+
     func isOpen(_ m: Message, in c: Conversation) -> Bool { (m.key == (shownMessages(c).last ?? c.latest).key) != threadToggled.contains(m.key) }
 
     /// The thread's emails, minus the autosaved copy of a reply you're writing here: the reply box already shows it,
@@ -81,9 +93,7 @@ extension AppStore {
             }
         }
         if let p = parseAddresses(c.latest.from).first {
-            list.append(Command(title: "Copy sender address: \(p.email)") {
-                NSPasteboard.general.clearContents(); NSPasteboard.general.setString(p.email, forType: .string); self.banner = "Copied \(p.email)."
-            })
+            list.append(Command(title: "Copy sender address: \(p.email)") { self.copyAddress(p.email) })
             let e = p.email.lowercased()
             for other in allConversations.filter({ $0.id != c.id && $0.messages.contains { parseAddresses($0.from + "," + $0.to).contains { $0.email.lowercased() == e } } })
                 .sorted(by: { $0.latest.date > $1.latest.date }).prefix(5) {

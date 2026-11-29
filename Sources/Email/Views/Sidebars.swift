@@ -190,10 +190,7 @@ struct ContextPanel: View {
                     var q = SearchQuery(); q.from = email; store.search = q; store.runSearch()
                 }
                 tool("rectangle.split.3x1", "New split for \(person.display)") { store.addSplit(Split(name: person.display, query: "from:\(email)")) }
-                tool("doc.on.doc", "Copy address") {
-                    NSPasteboard.general.clearContents(); NSPasteboard.general.setString(person.email, forType: .string)
-                    store.banner = "Copied \(person.email)."
-                }
+                tool("doc.on.doc", "Copy address") { store.copyAddress(person.email) }
             }
         }.padding(.horizontal, 8)
     }

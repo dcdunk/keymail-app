@@ -266,6 +266,15 @@ struct MessageCard: View {
             // Clicking the header of an expanded older message collapses it again.
             .contentShape(Rectangle())
             .onTapGesture { if collapsible { collapse() } }
+            .contextMenu {
+                let people = store.copyableAddresses(message)
+                if people.count == 1, let p = people.first { Button("Copy Email Address") { store.copyAddress(p.email) } }
+                else if !people.isEmpty {
+                    Section("Copy Email Address") {
+                        ForEach(people, id: \.email) { p in Button(p.name.isEmpty ? p.email : "\(p.name) <\(p.email)>") { store.copyAddress(p.email) } }
+                    }
+                }
+            }
             .help(collapsible ? "Click to collapse" : "")
             if message.calendar != nil || message.attachments.contains(where: { $0.mimeType == "text/calendar" || $0.name.lowercased().hasSuffix(".ics") }) {
                 InviteCard(message: message)
