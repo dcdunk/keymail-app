@@ -224,6 +224,11 @@ struct MessageCard: View {
                     HStack(spacing: 8) {
                         Text(from?.display ?? message.from).font(.scaled(size: 15, weight: .semibold))
                         if let e = from?.email, from?.name.isEmpty == false { Text(e).font(.scaled(.callout)).foregroundStyle(.secondary) }
+                        if let e = from?.email, e.contains("@") {
+                            Button { store.copyAddress(e) } label: { Image(systemName: "doc.on.doc").font(.scaled(size: 11)) }
+                                .buttonStyle(.plain).foregroundStyle(.tertiary).handCursor()
+                                .help("Copy \(e)").accessibilityLabel("Copy email address")
+                        }
                     }
                     (Text(recipients).foregroundStyle(.secondary)
                         + (store.state.accounts.count > 1 ? Text("  ·  ").foregroundStyle(.tertiary)
