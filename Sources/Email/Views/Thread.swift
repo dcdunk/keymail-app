@@ -518,6 +518,9 @@ struct EmailWebView: NSViewRepresentable {
         html:root, html:root > body { height: auto !important; min-height: 0 !important; max-height: none !important; }
         a, a * { cursor: pointer; }
         table { max-width: 100%; }
+        /* "anywhere" lets a table cell shrink to one letter wide, so a receipt's "$199.00" column stacked one character
+           per line. break-word still wraps long words in a cell but keeps the column as wide as its longest word. */
+        td, th { overflow-wrap: break-word; }
         pre { white-space: pre-wrap; }
         </style></head><body>\(html)</body></html>
         """

@@ -33,6 +33,24 @@ final class EmailRenderTests: XCTestCase {
         XCTAssertEqual(s.height, 72, accuracy: 1)
     }
 
+    /// A receipt's summary: a 100%-wide label cell beside the price. The price stayed one character wide and stacked
+    /// "$ 1 9 9 . 0 0" down the page. Also checks a long link in a cell still wraps inside the window.
+    func testReceiptPriceStaysOnOneLine() async throws {
+        let w = WKWebView(frame: NSRect(x: 0, y: 0, width: 760, height: 600))
+        let loaded = expectation(description: "loaded")
+        let nav = Nav { loaded.fulfill() }
+        w.navigationDelegate = nav
+        let long = String(repeating: "x", count: 400)
+        w.loadHTMLString(EmailWebView.wrap(#"""
+        <table width="100%"><tr><td width="100%">Traveling Mailbox - Order 2228293</td><td id="p" align="right">$199.00</td></tr>
+        <tr><td colspan="2" id="l">https://example.com/\#(long)</td></tr></table>
+        """#), baseURL: nil)
+        await fulfillment(of: [loaded], timeout: 10)
+        let r = try await w.evaluateJavaScript("var p=document.getElementById('p').getBoundingClientRect(),l=document.getElementById('l').getBoundingClientRect();[p.height,l.right]") as! [Double]
+        XCTAssertLessThan(r[0], 30, "the price is one line tall, not one character per line")
+        XCTAssertLessThanOrEqual(r[1], 760, "a long link in a cell still wraps inside the window")
+    }
+
     func testPicturesWiderThanTheWindowStillShrinkToFit() async throws {
         for html in [#"<img src="\#(banner)" width="2000">"#, #"<table><tr><td><img src="\#(banner)" width="2000"></td></tr></table>"#] {
             let s = try await imageSize(html)
