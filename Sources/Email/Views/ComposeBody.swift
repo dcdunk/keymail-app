@@ -7,7 +7,8 @@ import EmailCore
 // On screen: real bold, italic and links. In the draft: **bold**, *italic* and [text](url) inside the same plain
 // String as before, so saving, AI drafting, snippets and agents don't change. Sending turns it into HTML.
 
-/// Selecting text shows a small bar (bold, italic, link). ⌘B, ⌘I and ⌘K do the same from the keyboard.
+/// Selecting text shows a small bar (bold, italic, link, lists, indent). ⌘B, ⌘I and ⌘K do the same from the keyboard,
+/// and so do ⇧⌘8 (bullets), ⇧⌘7 (numbers), ⌘] and ⌘[ (indent, outdent), Tab and ⇧Tab in a list (issue #14).
 struct ComposeBody: View {
     @Binding var text: String
     @ObservedObject var fmt: BodyFormatter
@@ -19,7 +20,7 @@ struct ComposeBody: View {
                     if let edit = fmt.link {
                         LinkCard(fmt: fmt, edit: edit).offset(place(a, CGSize(width: 320, height: 118)))
                     } else if fmt.hasSelection {
-                        FormatBar(fmt: fmt).offset(place(a, CGSize(width: 112, height: 32)))
+                        FormatBar(fmt: fmt).offset(place(a, CGSize(width: 252, height: 32)))
                     }
                 }
             }
@@ -52,6 +53,7 @@ final class BodyFormatter: NSObject, ObservableObject, NSTextViewDelegate {
     var baseFont: NSFont { .systemFont(ofSize: 15 * Font.scale) }
     var baseAttributes: [NSAttributedString.Key: Any] {
         let p = NSMutableParagraphStyle(); p.lineSpacing = 3
+        p.tabStops = []; p.defaultTabInterval = ListFormat.indentWidth
         return [.font: baseFont, .foregroundColor: NSColor.textColor, .paragraphStyle: p]
     }
 
@@ -77,6 +79,7 @@ final class BodyFormatter: NSObject, ObservableObject, NSTextViewDelegate {
         tv.textStorage?.setAttributedString(attr)
         tv.typingAttributes = baseAttributes
         tv.setSelectedRange(NSRange(location: caret, length: 0))
+        styleLists()
     }
 
     /// What's on screen, as markup.
@@ -97,6 +100,7 @@ final class BodyFormatter: NSObject, ObservableObject, NSTextViewDelegate {
         let m = markup()
         saved = m
         onChange?(m)
+        styleLists()
         refresh()
     }
 
@@ -212,6 +216,58 @@ final class BodyFormatter: NSObject, ObservableObject, NSTextViewDelegate {
 
     func cancelLink() { link = nil; focus(); refresh() }
 
+    // MARK: Lists and indents (issue #14)
+
+    /// Bullets, numbers, indent or outdent for the lines the selection touches.
+    func list(_ op: ListFormat.Op) {
+        guard let tv = textView else { return }
+        perform(ListFormat.edits(op, in: tv.string, selection: tv.selectedRange()))
+    }
+
+    /// Makes `edits` (in the current text's coordinates) as one undo step, then renumbers the lists. Only the markers
+    /// change, so bold, italic and links on the words stay. Returns false when there was nothing to do.
+    @discardableResult func perform(_ edits: [ListFormat.Edit]) -> Bool {
+        guard let tv = textView, let s = tv.textStorage, !edits.isEmpty else { return false }
+        let sel = tv.selectedRange(), typing = tv.typingAttributes
+        tv.breakUndoCoalescing()
+        tv.undoManager?.beginUndoGrouping()
+        func apply(_ es: [ListFormat.Edit]) {
+            for e in es.sorted(by: { $0.range.location > $1.range.location }) where NSMaxRange(e.range) <= s.length {
+                guard tv.shouldChangeText(in: e.range, replacementString: e.text) else { continue }
+                s.replaceCharacters(in: e.range, with: NSAttributedString(string: e.text, attributes: baseAttributes))
+                tv.didChangeText()
+            }
+        }
+        apply(edits)
+        var start = ListFormat.map(sel.location, through: edits), end = ListFormat.map(NSMaxRange(sel), through: edits)
+        let numbers = ListFormat.renumber(tv.string)
+        apply(numbers)
+        start = ListFormat.map(start, through: numbers); end = ListFormat.map(end, through: numbers)
+        tv.undoManager?.endUndoGrouping()
+        tv.setSelectedRange(NSRange(location: min(start, s.length), length: max(0, min(end, s.length) - min(start, s.length))))
+        tv.typingAttributes = typing
+        refresh()
+        return true
+    }
+
+    /// Wrapped lines of a list item line up after its bullet, and each tab is one indent step.
+    func styleLists() {
+        guard let s = textView?.textStorage else { return }
+        let font = baseFont
+        for l in ListFormat.lines(s.string) {
+            let para = NSRange(location: l.start, length: min(l.range.length + 1, s.length - l.start))
+            guard para.length > 0 else { continue }
+            let marker = (ListFormat.marker(l.kind) as NSString).size(withAttributes: [.font: font]).width
+            let head = CGFloat(l.level) * ListFormat.indentWidth + (l.kind == nil ? 0 : ceil(marker))
+            let cur = s.attribute(.paragraphStyle, at: para.location, effectiveRange: nil) as? NSParagraphStyle
+            if cur?.headIndent == head, cur?.defaultTabInterval == ListFormat.indentWidth { continue }
+            let p = (cur?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+            p.lineSpacing = 3; p.tabStops = []; p.defaultTabInterval = ListFormat.indentWidth
+            p.firstLineHeadIndent = 0; p.headIndent = head
+            s.addAttribute(.paragraphStyle, value: p, range: para)
+        }
+    }
+
     private func styled(_ f: NSFont, bold: Bool, italic: Bool) -> NSFont {
         var t = f.fontDescriptor.symbolicTraits
         if bold { t.insert(.bold) } else { t.remove(.bold) }
@@ -229,8 +285,52 @@ private final class BodyTextView: NSTextView {
         case "b": f.toggle(bold: true); return true
         case "i": f.toggle(bold: false); return true
         case "k": f.beginLink(); return true
-        default: return super.performKeyEquivalent(with: e)
+        case "]": f.list(.indent); return true
+        case "[": f.list(.outdent); return true
+        default: break
         }
+        // ⇧⌘8 and ⇧⌘7 by key, so they work whatever the shifted character is on this keyboard.
+        if e.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .shift] {
+            if e.keyCode == 28 || e.charactersIgnoringModifiers == "*" { f.list(.bullets); return true }
+            if e.keyCode == 26 || e.charactersIgnoringModifiers == "&" { f.list(.numbers); return true }
+        }
+        return super.performKeyEquivalent(with: e)
+    }
+    // Return continues a list; Tab and ⇧Tab indent and outdent list items and selected lines; Delete right after a
+    // bullet removes it; "- " or "* " at the start of a line starts a bulleted list.
+    override func insertNewline(_ sender: Any?) {
+        let r = selectedRange()
+        if r.length == 0, let f = formatter, let e = ListFormat.newline(in: string, at: r.location), f.perform(e) { return }
+        super.insertNewline(sender)
+    }
+    override func insertTab(_ sender: Any?) {
+        if let f = formatter, inListOrSpansLines { f.list(.indent); return }
+        super.insertTab(sender)
+    }
+    override func insertBacktab(_ sender: Any?) {
+        if let f = formatter, inListOrSpansLines { f.list(.outdent); return }
+        super.insertBacktab(sender)
+    }
+    override func deleteBackward(_ sender: Any?) {
+        let r = selectedRange()
+        if r.length == 0, let f = formatter, let e = ListFormat.backspace(in: string, at: r.location), f.perform(e) { return }
+        super.deleteBackward(sender)
+    }
+    override func insertText(_ s: Any, replacementRange: NSRange) {
+        super.insertText(s, replacementRange: replacementRange)
+        if (s as? String ?? (s as? NSAttributedString)?.string) == " ", let f = formatter {
+            let r = selectedRange()
+            if r.length == 0, let e = ListFormat.autoBullet(in: string, at: r.location - 1) {
+                // Replace "- " (the dash and the space just typed) with the bullet.
+                f.perform([ListFormat.Edit(NSRange(location: e[0].range.location, length: 2), "• ")])
+            }
+        }
+    }
+    private var inListOrSpansLines: Bool {
+        let r = selectedRange()
+        if r.length > 0, (string as NSString).substring(with: r).contains("\n") { return true }
+        let lines = ListFormat.lines(string)
+        return lines.last(where: { $0.start <= r.location })?.kind != nil
     }
     override func paste(_ sender: Any?) { super.paste(sender); formatter?.normalize() }
     // A file dropped on the message was ignored or pasted in as its file name; it's an attachment instead.
@@ -298,6 +398,11 @@ private struct FormatBar: View {
             tool("italic", on: fmt.italic, "Italic (⌘I)") { fmt.toggle(bold: false) }
             Divider().frame(height: 16).padding(.horizontal, 2)
             tool("link", on: false, "Add link (⌘K)") { fmt.beginLink() }
+            Divider().frame(height: 16).padding(.horizontal, 2)
+            tool("list.bullet", on: false, "Bulleted list (⇧⌘8)") { fmt.list(.bullets) }
+            tool("list.number", on: false, "Numbered list (⇧⌘7)") { fmt.list(.numbers) }
+            tool("decrease.indent", on: false, "Outdent (⌘[)") { fmt.list(.outdent) }
+            tool("increase.indent", on: false, "Indent (⌘])") { fmt.list(.indent) }
         }
         .padding(4)
         .background(RoundedRectangle(cornerRadius: 8).fill(.regularMaterial))

@@ -14,7 +14,10 @@ public enum Markup {
         func sameStyle(_ o: Span) -> Bool { bold == o.bold && italic == o.italic && link == o.link }
     }
 
-    public static func has(_ s: String) -> Bool { s.contains("*") || s.contains("](") ? !parse(s).spans.isEmpty : false }
+    /// True when sending needs an HTML part: bold, italic, links, lists or indents.
+    public static func has(_ s: String) -> Bool {
+        (s.contains("*") || s.contains("](") ? !parse(s).spans.isEmpty : false) || ListFormat.has(s)
+    }
 
     /// The text without markers, plus how each stretch of it is formatted (unformatted stretches have no span).
     public static func parse(_ s: String) -> (text: String, spans: [Span]) {
@@ -142,7 +145,40 @@ public enum Markup {
             pos = NSMaxRange(sp.range)
         }
         plain(ns.length)
-        return html.replacingOccurrences(of: "\n", with: "<br>\n")
+        return blocks(text, html)
+    }
+
+    /// Lines joined with <br>, except that list items become <ul>/<ol> (nested by indent) and tabs stay visible.
+    /// `html` is `text` with inline formatting; neither escaping nor <b>/<i>/<a> crosses a line break.
+    static func blocks(_ text: String, _ html: String) -> String {
+        let raw = text.components(separatedBy: "\n"), lines = html.components(separatedBy: "\n")
+        guard raw.count == lines.count, ListFormat.has(text) else { return html.replacingOccurrences(of: "\n", with: "<br>\n") }
+        let tab = "&nbsp;&nbsp;&nbsp;&nbsp;"
+        var out = "", para: [String] = [], open: [String] = []
+        func flush() { if !para.isEmpty { out += para.joined(separator: "<br>\n"); para = [] } }
+        func close(to n: Int) { while open.count > n { out += "</\(open.removeLast())>" } }
+        for (r, h) in zip(raw, lines) {
+            let l = ListFormat.line(r)
+            let marker = String(r.prefix(l.prefixLength))   // ASCII and "•": the same in the HTML
+            guard let k = l.kind, h.hasPrefix(marker) else {
+                if !open.isEmpty { close(to: 0); out += "\n" }
+                para.append(h.replacingOccurrences(of: "\t", with: tab))
+                continue
+            }
+            flush()
+            let tag = k == .bullet ? "ul" : "ol", depth = l.level + 1
+            close(to: open.count >= depth && open[depth - 1] != tag ? depth - 1 : depth)
+            while open.count < depth {
+                var start = ""
+                if open.count == depth - 1, case .number(let n) = k, n != 1 { start = " start=\"\(n)\"" }
+                out += "<\(tag)\(start) style=\"margin:0;padding-left:1.6em\">"
+                open.append(tag)
+            }
+            out += "<li>\(String(h.dropFirst(marker.count)).replacingOccurrences(of: "\t", with: tab))</li>"
+        }
+        close(to: 0)
+        flush()
+        return out
     }
 
     /// Each link once, even when part of its text is bold.

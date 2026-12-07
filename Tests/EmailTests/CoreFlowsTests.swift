@@ -406,6 +406,53 @@ final class CoreFlowsTests: XCTestCase {
         XCTAssertEqual(tv.string, "Thanks Maya"); XCTAssertEqual(fmt.markup(), "**Thanks** [Maya](mailto:maya@x.com)")
     }
 
+    // MARK: Lists and indents in a draft (issue #14)
+
+    func testDraftListKeysTabAndReturn() {
+        var body = "milk\neggs"
+        let fmt = BodyFormatter()
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        win.contentView = NSHostingView(rootView: ComposeBody(text: Binding(get: { body }, set: { body = $0 }), fmt: fmt).frame(width: 560, height: 300))
+        win.makeKeyAndOrderFront(nil)
+        defer { win.orderOut(nil); resetUI() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        let tv = try! XCTUnwrap(fmt.textView)
+        win.makeFirstResponder(tv)
+        @discardableResult func key(_ c: String, code: UInt16, _ mods: NSEvent.ModifierFlags = .command) -> Bool {
+            tv.performKeyEquivalent(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: 0,
+                windowNumber: win.windowNumber, context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: code)!)
+        }
+
+        tv.setSelectedRange(NSRange(location: 0, length: 9))
+        XCTAssertTrue(key("*", code: 28, [.command, .shift])); XCTAssertEqual(body, "• milk\n• eggs", "⇧⌘8 bullets the selected lines")
+        XCTAssertTrue(key("&", code: 26, [.command, .shift])); XCTAssertEqual(body, "1. milk\n2. eggs", "⇧⌘7 numbers them")
+        key("&", code: 26, [.command, .shift]); XCTAssertEqual(body, "milk\neggs", "pressing again turns them off")
+        key("*", code: 28, [.command, .shift])
+
+        // Return continues the list; Tab and ⇧Tab move an item in and out; Return on an empty item ends the list.
+        tv.setSelectedRange(NSRange(location: (body as NSString).length, length: 0))
+        tv.insertNewline(nil); XCTAssertEqual(body, "• milk\n• eggs\n• ")
+        tv.insertTab(nil); XCTAssertEqual(body, "• milk\n• eggs\n\t• ")
+        tv.insertText("oat", replacementRange: tv.selectedRange()); XCTAssertEqual(body, "• milk\n• eggs\n\t• oat")
+        tv.insertBacktab(nil); XCTAssertEqual(body, "• milk\n• eggs\n• oat")
+        XCTAssertTrue(key("]", code: 30)); XCTAssertEqual(body, "• milk\n• eggs\n\t• oat", "⌘] indents")
+        XCTAssertTrue(key("[", code: 33)); XCTAssertEqual(body, "• milk\n• eggs\n• oat", "⌘[ outdents")
+        tv.insertNewline(nil); tv.insertNewline(nil); XCTAssertEqual(body, "• milk\n• eggs\n• oat\n", "an empty item ends the list")
+        tv.undoManager?.undo(); XCTAssertEqual(body, "• milk\n• eggs\n• oat\n• ", "undo puts the bullet back in one step")
+        tv.setSelectedRange(NSRange(location: (body as NSString).length, length: 0))
+        tv.deleteBackward(nil); XCTAssertEqual(body, "• milk\n• eggs\n• oat\n", "Delete after a bullet removes it")
+
+        // "- " starts a list; Tab outside a list still types a tab.
+        tv.insertText("-", replacementRange: tv.selectedRange()); tv.insertText(" ", replacementRange: tv.selectedRange())
+        XCTAssertEqual(body, "• milk\n• eggs\n• oat\n• ")
+        fmt.show("note"); tv.setSelectedRange(NSRange(location: 4, length: 0))
+        tv.insertTab(nil); XCTAssertEqual(tv.string, "note\t")
+
+        // Bold survives being bulleted.
+        fmt.show("**big** day"); tv.setSelectedRange(NSRange(location: 0, length: 0))
+        key("*", code: 28, [.command, .shift]); XCTAssertEqual(body, "• **big** day")
+    }
+
     /// Typing a name in To/Cc/Bcc: Tab moves through the people suggested (and wraps), Return adds the highlighted one.
     func testRecipientTabCyclesSuggestionsAndReturnAddsTheHighlightedOne() {
         let ann = Address(name: "Ann Lee", email: "ann@x.com"), andy = Address(name: "Andy Roe", email: "andy@y.com")
