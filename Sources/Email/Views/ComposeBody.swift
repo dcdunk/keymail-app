@@ -326,6 +326,32 @@ private final class BodyTextView: NSTextView {
             }
         }
     }
+    /// Right-click shows Keymail's formatting first (bold, italic, link, lists, indent), then the usual Mac items.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = (super.menu(for: event)?.copy() as? NSMenu) ?? NSMenu()   // a copy: never grow a shared menu
+        guard let f = formatter else { return menu }
+        f.refresh()
+        var at = 0
+        func add(_ title: String, _ icon: String, _ key: String, _ mods: NSEvent.ModifierFlags = .command, on: Bool = false, _ run: @escaping () -> Void) {
+            let item = NSMenuItem(title: title, action: #selector(MenuAction.runAction), keyEquivalent: key)
+            let action = MenuAction(run)
+            item.target = action; item.representedObject = action   // the item keeps its action alive
+            item.keyEquivalentModifierMask = mods
+            item.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
+            item.state = on ? .on : .off
+            menu.insertItem(item, at: at); at += 1
+        }
+        add("Bold", "bold", "b", on: f.bold) { f.toggle(bold: true) }
+        add("Italic", "italic", "i", on: f.italic) { f.toggle(bold: false) }
+        add("Add Link…", "link", "k") { f.beginLink() }
+        menu.insertItem(.separator(), at: at); at += 1
+        add("Bulleted List", "list.bullet", "8", [.command, .shift]) { f.list(.bullets) }
+        add("Numbered List", "list.number", "7", [.command, .shift]) { f.list(.numbers) }
+        add("Indent", "increase.indent", "]") { f.list(.indent) }
+        add("Outdent", "decrease.indent", "[") { f.list(.outdent) }
+        if menu.items.count > at { menu.insertItem(.separator(), at: at) }
+        return menu
+    }
     private var inListOrSpansLines: Bool {
         let r = selectedRange()
         if r.length > 0, (string as NSString).substring(with: r).contains("\n") { return true }
@@ -351,6 +377,13 @@ private final class BodyTextView: NSTextView {
         DispatchQueue.main.async { self.formatter?.refresh() }   // hide the bar when you click elsewhere
         return ok
     }
+}
+
+/// Runs a closure from a menu item.
+private final class MenuAction: NSObject {
+    let run: () -> Void
+    init(_ run: @escaping () -> Void) { self.run = run }
+    @objc func runAction() { run() }
 }
 
 private struct BodyEditor: NSViewRepresentable {

@@ -451,6 +451,16 @@ final class CoreFlowsTests: XCTestCase {
         // Bold survives being bulleted.
         fmt.show("**big** day"); tv.setSelectedRange(NSRange(location: 0, length: 0))
         key("*", code: 28, [.command, .shift]); XCTAssertEqual(body, "• **big** day")
+
+        // Select text, right-click: the format menu, and its items work.
+        fmt.show("Hi Bob"); tv.setSelectedRange(NSRange(location: 3, length: 3))
+        let click = NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                       windowNumber: win.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        let menu = try! XCTUnwrap(tv.menu(for: click))
+        XCTAssertEqual(menu.items.prefix(8).map(\.title), ["Bold", "Italic", "Add Link…", "", "Bulleted List", "Numbered List", "Indent", "Outdent"])
+        func choose(_ t: String) { let i = menu.items.first { $0.title == t }!; _ = (i.target as AnyObject).perform(i.action) }
+        choose("Bold"); XCTAssertEqual(body, "Hi **Bob**", "right-click Bold formats the selection")
+        choose("Bulleted List"); XCTAssertEqual(body, "• Hi **Bob**")
     }
 
     /// Typing a name in To/Cc/Bcc: Tab moves through the people suggested (and wraps), Return adds the highlighted one.
