@@ -231,6 +231,7 @@ final class BodyFormatter: NSObject, ObservableObject, NSTextViewDelegate {
         let sel = tv.selectedRange(), typing = tv.typingAttributes
         tv.breakUndoCoalescing()
         tv.undoManager?.beginUndoGrouping()
+        syncOnUndo()
         func apply(_ es: [ListFormat.Edit]) {
             for e in es.sorted(by: { $0.range.location > $1.range.location }) where NSMaxRange(e.range) <= s.length {
                 guard tv.shouldChangeText(in: e.range, replacementString: e.text) else { continue }
@@ -243,11 +244,21 @@ final class BodyFormatter: NSObject, ObservableObject, NSTextViewDelegate {
         let numbers = ListFormat.renumber(tv.string)
         apply(numbers)
         start = ListFormat.map(start, through: numbers); end = ListFormat.map(end, through: numbers)
+        syncOnUndo()
         tv.undoManager?.endUndoGrouping()
         tv.setSelectedRange(NSRange(location: min(start, s.length), length: max(0, min(end, s.length) - min(start, s.length))))
         tv.typingAttributes = typing
         refresh()
         return true
+    }
+
+    /// Undoing or redoing a list edit doesn't post a text change, so the draft would keep the old text. Registered at
+    /// both ends of the undo group: whichever way it replays, one of the two runs after the text is back.
+    private func syncOnUndo() {
+        textView?.undoManager?.registerUndo(withTarget: self) { f in
+            f.syncOnUndo()
+            f.textDidChange(Notification(name: NSText.didChangeNotification))
+        }
     }
 
     /// Wrapped lines of a list item line up after its bullet, and each tab is one indent step.
@@ -279,18 +290,19 @@ final class BodyFormatter: NSObject, ObservableObject, NSTextViewDelegate {
 private final class BodyTextView: NSTextView {
     weak var formatter: BodyFormatter?
     override func performKeyEquivalent(with e: NSEvent) -> Bool {
+        let mods = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
         guard window?.firstResponder === self, let f = formatter,
-              e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else { return super.performKeyEquivalent(with: e) }
-        switch e.charactersIgnoringModifiers {
+              mods == .command || mods == [.command, .shift] else { return super.performKeyEquivalent(with: e) }
+        if mods == .command { switch e.charactersIgnoringModifiers {
         case "b": f.toggle(bold: true); return true
         case "i": f.toggle(bold: false); return true
         case "k": f.beginLink(); return true
         case "]": f.list(.indent); return true
         case "[": f.list(.outdent); return true
         default: break
-        }
+        } }
         // ⇧⌘8 and ⇧⌘7 by key, so they work whatever the shifted character is on this keyboard.
-        if e.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .shift] {
+        if mods == [.command, .shift] {
             if e.keyCode == 28 || e.charactersIgnoringModifiers == "*" { f.list(.bullets); return true }
             if e.keyCode == 26 || e.charactersIgnoringModifiers == "&" { f.list(.numbers); return true }
         }

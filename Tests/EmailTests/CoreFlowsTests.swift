@@ -437,8 +437,12 @@ final class CoreFlowsTests: XCTestCase {
         tv.insertBacktab(nil); XCTAssertEqual(body, "• milk\n• eggs\n• oat")
         XCTAssertTrue(key("]", code: 30)); XCTAssertEqual(body, "• milk\n• eggs\n\t• oat", "⌘] indents")
         XCTAssertTrue(key("[", code: 33)); XCTAssertEqual(body, "• milk\n• eggs\n• oat", "⌘[ outdents")
-        tv.insertNewline(nil); tv.insertNewline(nil); XCTAssertEqual(body, "• milk\n• eggs\n• oat\n", "an empty item ends the list")
-        tv.undoManager?.undo(); XCTAssertEqual(body, "• milk\n• eggs\n• oat\n• ", "undo puts the bullet back in one step")
+        // Each real keypress is its own event, so its own undo group; let the run loop turn between them like typing does.
+        func nextEvent() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        nextEvent(); tv.insertNewline(nil); nextEvent(); tv.insertNewline(nil); XCTAssertEqual(body, "• milk\n• eggs\n• oat\n", "an empty item ends the list")
+        nextEvent(); tv.undoManager?.undo(); XCTAssertEqual(body, "• milk\n• eggs\n• oat\n• ", "undo puts the bullet back in one step")
+        tv.undoManager?.redo(); XCTAssertEqual(body, "• milk\n• eggs\n• oat\n", "redo updates the draft too")
+        tv.undoManager?.undo(); XCTAssertEqual(body, "• milk\n• eggs\n• oat\n• ")
         tv.setSelectedRange(NSRange(location: (body as NSString).length, length: 0))
         tv.deleteBackward(nil); XCTAssertEqual(body, "• milk\n• eggs\n• oat\n", "Delete after a bullet removes it")
 
