@@ -78,6 +78,7 @@ struct MainView: View {
 struct Header: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.layout) private var layout
+    @State private var rightEdge: CGFloat = 0   // this bar's right end in the window; padding doesn't move it
     @FocusState private var searchFocused: Bool
     var body: some View {
         HStack(spacing: 6) {
@@ -172,7 +173,10 @@ struct Header: View {
                 }
             }
         }
-        .padding(.horizontal, layout.margin).padding(.top, 34).padding(.bottom, 12)
+        .padding(.leading, layout.margin).padding(.top, 34).padding(.bottom, 12)
+        // With an email open, the buttons end at the email card's right edge instead of the window's.
+        .padding(.trailing, store.threadRightEdge.map { max(layout.margin, rightEdge - $0) } ?? layout.margin)
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("main")).maxX } action: { rightEdge = $0 }
     }
 }
 

@@ -37,6 +37,11 @@ struct ThreadView: View {
         if store.composing?.context?.id != conversation.id { ReadyDraftCard(conversation: conversation) }
     }
 
+    /// The email's action buttons (Reply … Summarize, Claude Code, next/previous).
+    static let buttonHeight: CGFloat = 31
+    /// Cards stop at this width on big monitors; the subject and buttons above them stop at the same edges.
+    static let cardWidth: CGFloat = 960
+
     typealias Action = (key: String, label: String, icon: String, run: () -> Void)
 
     /// Above the email, in three groups: answer it, deal with it, let AI help. Claude Code and next/previous sit apart on the right.
@@ -68,11 +73,11 @@ struct ThreadView: View {
             Spacer(minLength: 0)
             Button { store.sendToClaudeCode() } label: {
                 HStack(spacing: 6) { BrandLogo(brand: "claude", size: 15); if claudeName { Text("Claude Code") } }
-                    .font(.scaled(.callout)).padding(.horizontal, 8).frame(height: 28)
+                    .font(.scaled(.callout)).padding(.horizontal, 9).frame(height: Self.buttonHeight)
             }.buttonStyle(ToolStyle()).help("Send this email to Claude Code")
             HStack(spacing: 0) {
-                Button { store.move(-1) } label: { Image(systemName: "chevron.up").frame(width: 28, height: 28) }.buttonStyle(ToolStyle()).help("Previous (\(Hotkeys.label("k")))")
-                Button { store.move(1) } label: { Image(systemName: "chevron.down").frame(width: 28, height: 28) }.buttonStyle(ToolStyle()).help("Next (\(Hotkeys.label("j")))")
+                Button { store.move(-1) } label: { Image(systemName: "chevron.up").frame(width: Self.buttonHeight, height: Self.buttonHeight) }.buttonStyle(ToolStyle()).help("Previous (\(Hotkeys.label("k")))")
+                Button { store.move(1) } label: { Image(systemName: "chevron.down").frame(width: Self.buttonHeight, height: Self.buttonHeight) }.buttonStyle(ToolStyle()).help("Next (\(Hotkeys.label("j")))")
             }
         }
     }
@@ -89,7 +94,7 @@ struct ThreadView: View {
                         Image(systemName: a.icon).accessibilityLabel(a.label)
                         if names { Text(a.label) }
                         if keys { KeyHint(a.key) }
-                    }.font(.scaled(.callout)).padding(.horizontal, 8).frame(height: 28)
+                    }.font(.scaled(.callout)).padding(.horizontal, 9).frame(height: Self.buttonHeight)
                 }.buttonStyle(ToolStyle()).help("\(a.label) (\(KeyHint.display(a.key)))")
             }
         }
@@ -100,6 +105,7 @@ struct ThreadView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+          VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 Text(conversation.latest.subject).font(.scaled(size: 22, weight: .semibold)).textSelection(.enabled).lineLimit(2)
                 Spacer()
@@ -124,6 +130,14 @@ struct ThreadView: View {
             actionBar
             InstantReplyBar(conversation: conversation)
             UnsubscribeBar(conversation: conversation)
+          }
+          // Same edges as the email cards below: their width cap plus the side padding every row here adds.
+          .frame(maxWidth: Self.cardWidth + 2 * (layout.compact ? 16 : 40))
+          // The cards' right edge (this block's minus its side padding), so the top bar's buttons can end there too.
+          .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("main")).maxX - (layout.compact ? 16 : 40) } action: { x in
+              if store.threadRightEdge != x { store.threadRightEdge = x }
+          }
+          .frame(maxWidth: .infinity)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     let all = store.shownMessages(conversation), single = all.count == 1
@@ -136,11 +150,13 @@ struct ThreadView: View {
                     }
                     if !newestFirst { inlineReply; readyDraft }
                 }
-                .frame(maxWidth: 960)               // emails stay readable on big monitors
+                .frame(maxWidth: Self.cardWidth)    // emails stay readable on big monitors
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, layout.compact ? 16 : 40).padding(.top, 6).padding(.bottom, 60)
             }
         }
+        .onAppear { store.openThreadViews += 1 }
+        .onDisappear { store.openThreadViews -= 1; if store.openThreadViews <= 0 { store.openThreadViews = 0; store.threadRightEdge = nil } }
         .id(conversation.id) // fresh expand state per thread
     }
 }

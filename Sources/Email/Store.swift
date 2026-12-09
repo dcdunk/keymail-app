@@ -380,6 +380,9 @@ final class AppStore: ObservableObject {
     @Published var searchOpen = false
     @Published var searchText = ""
     @Published var searchResults: Set<String>?   // conversation ids
+    /// Right edge of the open email's cards, in the window ("main" space); the top bar's buttons end there too. nil: no email open.
+    @Published var threadRightEdge: CGFloat?
+    var openThreadViews = 0   // switching emails shows the new view before or after the old one leaves; nil only at zero
     @Published var searchMayHaveMore = false     // a server returned a full page: "Show more results" asks for the next
     var searchLimit = AppStore.searchPage
     var lastQuery: (q: String, title: String, local: SearchQuery?)?
