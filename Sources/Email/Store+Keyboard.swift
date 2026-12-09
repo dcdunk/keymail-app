@@ -110,7 +110,9 @@ extension AppStore {
         }
         if summary != nil { if code == 53 { summary = nil; return true }; return false }
         if splitSettingsOpen { if code == 53 { splitSettingsOpen = false; return true }; return false }
-        if composing != nil, code == 51, !cmd, let removeChip = chipBackspace, removeChip() { return true }
+        // Only when the compose has the keyboard: Backspace in the main window's search box used to remove the last
+        // recipient from a compose window sitting behind it.
+        if composeHasKeyboard, code == 51, !cmd, let removeChip = chipBackspace, removeChip() { return true }
         if composeHasKeyboard || editingSnippet != nil || eventDraft != nil || packageForm != nil || claudeTask != nil || agentApproval != nil || state.accounts.isEmpty { return false }
         if cmd && ch == "k" { paletteOpen ? (paletteOpen = false) : openPalette(); return true }
         if paletteOpen {

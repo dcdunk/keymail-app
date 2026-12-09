@@ -63,7 +63,7 @@ struct SearchFilters: View {
         VStack(alignment: .leading, spacing: 6) {
             TextField(prompt, text: text).textFieldStyle(.roundedBorder).onSubmit { store.runSearch() }
             let people = text.wrappedValue.count >= 2
-                ? contactSuggestions(text.wrappedValue, messages: Array(store.messages.values), me: store.me, limit: 4) : []
+                ? contactSuggestions(text.wrappedValue, index: store.contacts, limit: 4) : []
             if !people.isEmpty, !people.contains(where: { $0.email == text.wrappedValue }) {
                 HStack(spacing: 6) {
                     ForEach(people, id: \.email) { a in
@@ -246,7 +246,7 @@ struct TokenSearchBar: View {
     var tokens: [Token] {
         let q = store.search
         func name(_ e: String) -> String {
-            contactSuggestions(e, messages: Array(store.messages.values), me: store.me, limit: 1).first.map { $0.name.isEmpty ? e : $0.name } ?? e
+            contactSuggestions(e, index: store.contacts, limit: 1).first.map { $0.name.isEmpty ? e : $0.name } ?? e
         }
         var out: [Token] = []
         if !q.from.isEmpty { out.append(Token(kind: .from, label: "From: \(name(q.from))", icon: "person")) }

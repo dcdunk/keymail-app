@@ -92,8 +92,9 @@ enum CacheKey {
         case .missing:
             createdThisLaunch = true
             let k = SymmetricKey(size: .bits256)
-            Keychain.set(k.withUnsafeBytes { Data($0) }.base64EncodedString(), for: account)
-            return k
+            // Not stored = gone next launch, and everything saved with it would be set aside as unreadable.
+            // No key makes Disk.save skip writing instead, so the files already there stay intact.
+            return Keychain.set(k.withUnsafeBytes { Data($0) }.base64EncodedString(), for: account) ? k : nil
         }
     }()
     /// The key under the old Keychain name, if one is there (used to recover files it encrypted).
@@ -153,7 +154,9 @@ enum Keychain {
     static let service = AppFlavor.isTesting ? "Keymail-Tests.token" : AppFlavor.isDemo ? "Email-Demo.google-refresh-token.v2" : "Email.google-refresh-token.v2"
     static let legacyService = AppFlavor.isDemo ? "Email-Demo.google-refresh-token" : "Email.google-refresh-token"
 
-    static func set(_ value: String, for account: String) {
+    /// True once the Keychain has it.
+    @discardableResult
+    static func set(_ value: String, for account: String) -> Bool {
         let q = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account] as CFDictionary
         var status = SecItemUpdate(q, [kSecValueData: Data(value.utf8)] as CFDictionary)
         // Not found, or an entry this build may not change (made by a differently signed build): replace it outright.
@@ -165,6 +168,7 @@ enum Keychain {
         }
         if status == errSecSuccess { SecItemDelete(query(legacyService, account)) } // best effort; reads prefer the new entry anyway
         AuthLog.log.notice("keychain save \(account, privacy: .public): status=\(status) readback=\(get(account) == value)")
+        return status == errSecSuccess
     }
     static func get(_ account: String) -> String? { read(service, account) ?? read(legacyService, account) }
     static func delete(_ account: String) {

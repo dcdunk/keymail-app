@@ -155,6 +155,8 @@ extension AppStore {
         model.saveTask?.cancel()
         model.saveTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_000_000_000)
+            // A reopened draft still fetching its ID and files: wait for them, or the save would make a second draft.
+            while model.busy, !Task.isCancelled { try? await Task.sleep(nanoseconds: 200_000_000) }
             guard !Task.isCancelled else { return }
             await self?.saveDraft(model)
         }
@@ -261,7 +263,11 @@ extension AppStore {
         model.draftMessage = m
         composing = model
         let files = m.attachments.filter { !$0.isInline }
+        // Send stays off and autosave waits until the draft's ID and files are back: sending early used to drop the
+        // attachments (and leave the old Gmail draft behind), and an early autosave made a second Gmail draft.
+        model.busy = true
         Task {
+            defer { model.busy = false }
             if isGmail(m.account) { model.draft.draftId = (try? await gmail(m.account).draftIds())?[m.id] }
             // Its attachments come back too: saving the reopened draft used to drop them.
             for a in files {

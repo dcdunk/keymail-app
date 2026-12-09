@@ -87,7 +87,9 @@ extension AppStore {
             await withTaskGroup(of: (String, (ids: Set<String>, more: Bool)?).self) { g in
                 for a in accounts { g.addTask { await (a, self.serverHits(q, account: a, isDone: isDone, local: local, limit: limit)) } }
                 for await (a, hits) in g {
-                    guard let hits, searchRun == run else { continue }   // a newer search started: drop this one's answers
+                    // A newer search started, or you left this one (Esc, a tab, Inbox, Muted…): drop its late answers,
+                    // or they'd replace the list you're now looking at.
+                    guard let hits, searchRun == run, folder == title else { continue }
                     // Sent and Starred keep older cached mail past the server's page; Trash, Spam and Drafts follow the server.
                     found[a] = label == "SENT" || label == "STARRED" || more ? hits.ids.union(found[a] ?? []) : hits.ids
                     if hits.more { searchMayHaveMore = true }

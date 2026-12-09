@@ -203,6 +203,12 @@ struct ICloud {
 
     /// Server folder for each Keymail folder: the special-use flag the server marks it with, and its usual name.
     /// iCloud's trash is "Deleted Messages", the same folder Apple Mail and iCloud.com use.
+    /// The folder a message id lives in: nil for a plain INBOX UID ("12"), else its prefix's folder ("trash:12" → Trash).
+    static func mailbox(forUID uid: String) -> (use: String, fallback: String)? {
+        let parts = uid.split(separator: ":")
+        return parts.count == 2 ? mailbox(String(parts[0])) : nil
+    }
+
     static func mailbox(_ which: String) -> (use: String, fallback: String) {
         ["sent": ("\\Sent", "Sent Messages"), "drafts": ("\\Drafts", "Drafts"), "trash": ("\\Trash", "Deleted Messages"),
          "junk": ("\\Junk", "Junk")][which]
@@ -353,11 +359,11 @@ struct ICloud {
 
     func attachment(uid: String, id: String) async throws -> Data {
         try await session { c in
-            // Sent, Drafts and Archive copies have ids like "sent:12": open that folder and fetch by the plain UID.
-            let parts = uid.split(separator: ":"), box = parts.count == 2 ? String(parts[0]) : "inbox"
-            let folderName = box == "sent" ? try await folder(c, "\\Sent", fallback: "Sent Messages")
-                : box == "drafts" ? try await folder(c, "\\Drafts", fallback: "Drafts")
-                : box == "archive" ? try await folder(c, "\\Archive", fallback: "Archive") : "INBOX"
+            // Copies outside the inbox have ids like "sent:12" or "trash:12": open that folder and fetch by the plain UID.
+            // (Trash and Junk used to fall through to INBOX, which could return a different email's file with the same UID.)
+            let parts = uid.split(separator: ":")
+            var folderName = "INBOX"
+            if let box = Self.mailbox(forUID: uid) { folderName = try await folder(c, box.use, fallback: box.fallback) }
             try await c.command("EXAMINE \(imapQuote(folderName))")
             let raw = try await c.command("UID FETCH \(parts.last ?? "") (UID BODY.PEEK[])").compactMap(\.literals.first).first
             guard let raw, let a = parseRaw(raw).attachments.first(where: { $0.ref.id == id }) else {

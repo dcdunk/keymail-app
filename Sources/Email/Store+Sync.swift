@@ -127,7 +127,7 @@ extension AppStore {
         labelNames.merge(try await g.labels()) { $1 }
         let ids = try await g.listIds("in:inbox", max: 300)
         let have = Set(messages.values.filter { $0.account == a }.map(\.id))
-        let fetched = await g.messages(ids.filter { !have.contains($0) })
+        let got = await g.fetch(ids.filter { !have.contains($0) }), fetched = got.messages
         let keep = Set(ids)
         // Drop cached messages that left the inbox, unless they belong to a thread still in it.
         let inboxThreads = Set(messages.values.filter { $0.account == a && keep.contains($0.id) }.map(\.threadId) + fetched.map(\.threadId))
@@ -135,8 +135,11 @@ extension AppStore {
         messages = messages.filter { $0.value.account != a || keep.contains($0.value.id) || inboxThreads.contains($0.value.threadId)
             || shown.contains(a + "|" + $0.value.threadId) }
         for m in fetched { messages[m.key] = m }
+        log("\(a): full sync done, \(ids.count) in inbox, \(fetched.count) new, \(got.failed) failed")
+        // Some inbox mail didn't download (rate limit on a first sync of 300): no bookmark, so the next check runs a
+        // full sync again and fetches just those. Saving it anyway skipped them until the bookmark next expired.
+        guard got.failed == 0 else { throw URLError(.cannotLoadFromNetwork) }
         state.historyIds[a] = history
-        log("\(a): full sync done, \(ids.count) in inbox, \(fetched.count) new, \(ids.count - have.intersection(keep).count - fetched.count) failed")
     }
 
     /// Plain-text sync log in Application Support/Email/sync.log. Never contains message content or secrets.

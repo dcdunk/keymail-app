@@ -4,8 +4,12 @@ import Foundation
 
 /// People you've corresponded with, best first. Addresses you've written to count triple.
 public func contactSuggestions(_ query: String, messages: [Message], me: Set<String>, limit: Int = 6) -> [Address] {
-    let q = query.lowercased().trimmingCharacters(in: .whitespaces)
-    guard !q.isEmpty else { return [] }
+    contactSuggestions(query, index: contactIndex(messages, me: me), limit: limit)
+}
+
+/// Everyone in `messages` except you, best first. Parsing every cached email is the slow part, so the app builds this
+/// once per change to the mail and filters it on each keystroke.
+public func contactIndex(_ messages: [Message], me: Set<String>) -> [Address] {
     var score: [String: Int] = [:], best: [String: Address] = [:]
     for m in messages {
         let fromMe = parseAddresses(m.from).contains { me.contains($0.email.lowercased()) }
@@ -18,10 +22,17 @@ public func contactSuggestions(_ query: String, messages: [Message], me: Set<Str
             }
         }
     }
+    return best.values.sorted { (score[$0.email] ?? 0, $1.email) > (score[$1.email] ?? 0, $0.email) }
+}
+
+/// The people in `index` (from contactIndex) matching what's typed, keeping its order.
+public func contactSuggestions(_ query: String, index: [Address], limit: Int = 6) -> [Address] {
+    let q = query.lowercased().trimmingCharacters(in: .whitespaces)
+    guard !q.isEmpty else { return [] }
     func hit(_ a: Address) -> Bool {
         a.email.hasPrefix(q) || a.name.lowercased().split(separator: " ").contains { $0.hasPrefix(q) } || a.name.lowercased().hasPrefix(q)
     }
-    return best.values.filter(hit).sorted { (score[$0.email] ?? 0, $1.email) > (score[$1.email] ?? 0, $0.email) }.prefix(limit).map { $0 }
+    return Array(index.lazy.filter(hit).prefix(limit))
 }
 
 /// The part of a To/Cc field being typed: everything after the last comma.

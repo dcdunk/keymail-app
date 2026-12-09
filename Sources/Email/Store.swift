@@ -184,8 +184,18 @@ final class AppStore: ObservableObject {
     var convCache: [Conversation]?
     var tabCache: [String: [Conversation]]?
     var knownCache: Set<String>?
+    var contactCache: (me: Set<String>, list: [Address])?
+    /// Everyone you've emailed with, best first, for To/Cc/Bcc and search suggestions. Built once per change to the
+    /// mail: it used to parse every cached email on each keystroke in a recipient field.
+    var contacts: [Address] {
+        let me = self.me
+        if let c = contactCache, c.me == me { return c.list }
+        let list = contactIndex(Array(messages.values), me: me)
+        contactCache = (me, list)
+        return list
+    }
     func invalidate() {
-        convCache = nil; tabCache = nil; knownCache = nil; packageCache = nil
+        convCache = nil; tabCache = nil; knownCache = nil; packageCache = nil; contactCache = nil
         cacheDirty = true
         // Dock badge follows reads, archives and new mail; many changes in a row cost one update.
         badgeTask?.cancel()

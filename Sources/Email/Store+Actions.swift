@@ -199,7 +199,7 @@ extension AppStore {
                 if isICloud(c.account) { try await icloud(c.account).move(icloudMovable(c), to: "trash") }
                 else if isMicrosoft(c.account) { for m in c.messages where !m.labelIds.contains("SENT") { try await graph(c.account).move(m.id, to: "deleteditems") } }
                 else { try await gmail(c.account).trashThread(c.threadId) }
-            } catch { report(error) }
+            } catch { report(error); putBack(c) }
         }
     }
 
@@ -219,8 +219,16 @@ extension AppStore {
                 if isICloud(c.account) { try await icloud(c.account).move(icloudMovable(c), to: "junk") }
                 else if isMicrosoft(c.account) { for m in c.messages where !m.labelIds.contains("SENT") { try await graph(c.account).move(m.id, to: "junkemail") } }
                 else { try await gmail(c.account).modifyThread(c.threadId, add: ["SPAM"], remove: ["INBOX"]) }
-            } catch { report(error) }
+            } catch { report(error); putBack(c) }
         }
+    }
+
+    /// Delete or Junk failed on the server: show the emails again, as they still are there. Gmail's quick sync only
+    /// reports changes, so without this they stayed hidden until a full resync (up to a week).
+    func putBack(_ c: Conversation) {
+        guard !AppFlavor.isDemo else { return }   // demo accounts have no server, so every move "fails"
+        for m in c.messages where messages[m.key] == nil { messages[m.key] = m }
+        undoStack.removeAll { $0.c.id == c.id }   // nothing to undo; ⌘Z must not act on it
     }
 
     /// Not junk: the emails in the spam folder go back to the inbox. If the server refuses, they return to Spam on screen too.

@@ -338,7 +338,7 @@ struct ComposeView: View {
     }
 
     func matches(_ text: String) -> [Address] {
-        contactSuggestions(currentToken(text), messages: Array(store.messages.values), me: store.me)
+        contactSuggestions(currentToken(text), index: store.contacts)
     }
 
     /// People you've emailed, matching what you're typing. Tab moves the highlight, Return adds the highlighted one.

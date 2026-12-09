@@ -1505,4 +1505,89 @@ extension CoreFlowsTests {
         let tab = try XCTUnwrap(before)
         XCTAssertTrue((store.tabMembers[tab] ?? []).contains { $0.id == c.id }, "and still in \(tab)")
     }
+
+    // MARK: Fixes from the Dec 2026 code review
+
+    func testICloudAttachmentsOpenFromTheEmailsOwnFolder() {
+        // Trash and Junk used to fall through to INBOX, which could hand back a different email's file with the same UID.
+        XCTAssertNil(ICloud.mailbox(forUID: "12"), "a plain UID is an inbox email")
+        XCTAssertEqual(ICloud.mailbox(forUID: "trash:12")?.fallback, "Deleted Messages")
+        XCTAssertEqual(ICloud.mailbox(forUID: "junk:12")?.fallback, "Junk")
+        XCTAssertEqual(ICloud.mailbox(forUID: "sent:12")?.fallback, "Sent Messages")
+        XCTAssertEqual(ICloud.mailbox(forUID: "drafts:12")?.fallback, "Drafts")
+        XCTAssertEqual(ICloud.mailbox(forUID: "archive:12")?.fallback, "Archive")
+    }
+
+    func testLateSearchResultsDontReplaceTheInbox() async throws {
+        // A search's server answer arriving after Esc used to turn the Inbox into the old search's results.
+        let ic = "t@icloud.com"
+        store.state.accounts = [ic]; store.state.icloud = [ic]
+        var m = try XCTUnwrap(store.messages.values.first)
+        m.account = ic; m.id = "ic-1"; m.threadId = "ic-t"; m.labelIds = ["INBOX", "STARRED"]
+        store.messages[m.key] = m
+        store.runQuery("is:starred", title: "Starred")
+        store.clearSearch()   // back to the Inbox before the answer comes in
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(store.searchResults, "the Inbox stays the Inbox")
+        XCTAssertNil(store.folder)
+        // While the search is still on screen, its answers do show.
+        store.runQuery("is:starred", title: "Starred")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(store.searchResults?.contains(ic + "|ic-t"), true)
+    }
+
+    func testBackspaceOnlyRemovesARecipientWhenComposeHasTheKeyboard() throws {
+        // Backspace in the main window used to delete the last recipient of a compose sitting behind it.
+        let v = store.visible
+        XCTAssertGreaterThan(v.count, 1)
+        let model = ComposeModel(draft: Draft(from: me, account: me), context: v[0])
+        model.inline = true
+        store.composing = model
+        store.selectedID = v[1].id   // reading another email: the reply isn't on screen
+        var removed = 0
+        store.chipBackspace = { removed += 1; return true }
+        press("\u{7f}", code: 51)
+        XCTAssertEqual(removed, 0, "the hidden reply keeps its recipients")
+        store.selectedID = v[0].id   // its conversation is on screen again
+        press("\u{7f}", code: 51)
+        XCTAssertEqual(removed, 1, "Backspace in its empty To field still removes the last recipient")
+        store.chipBackspace = nil; resetUI()
+    }
+
+    func testReopenedDraftHoldsSendUntilItsFilesAreBack() async throws {
+        // Sending a reopened draft before its attachments came back sent it without them.
+        let c = try XCTUnwrap(store.selected)
+        store.openDraft(c)
+        let model = try XCTUnwrap(store.composing)
+        XCTAssertTrue(model.busy, "Send is off while the draft's ID and files load")
+        for _ in 0..<100 where model.busy { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(model.busy, "and comes back once they're in")
+        resetUI()
+    }
+
+    func testFailedDeleteOrJunkPutsTheEmailBack() async throws {
+        // A Gmail delete the server refused used to hide the email for up to a week.
+        // (Tests have no Gmail sign-in, so every server call here fails.)
+        for action in ["trash", "junk"] {
+            resetUI()
+            let c = try XCTUnwrap(store.selected)
+            store.undoStack.removeAll()
+            action == "trash" ? store.trash() : store.markJunk()
+            XCTAssertNil(conv(c.id), "\(action): gone from the list at once")
+            for _ in 0..<100 where conv(c.id) == nil { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertNotNil(conv(c.id), "\(action): back once the server says no")
+            XCTAssertFalse(store.undoStack.contains { $0.c.id == c.id }, "\(action): nothing left for ⌘Z to undo")
+        }
+    }
+
+    func testRecipientSuggestionsFollowNewMail() throws {
+        // Suggestions are built once per change to the mail, not on every keystroke; new people still show up.
+        XCTAssertTrue(contactSuggestions("zed", index: store.contacts).isEmpty)
+        var m = try XCTUnwrap(store.messages.values.first)
+        m.id = "zed-1"; m.from = "Zed Quill <zed@example.com>"
+        store.messages[m.key] = m
+        XCTAssertEqual(contactSuggestions("zed", index: store.contacts).map(\.email), ["zed@example.com"])
+        XCTAssertEqual(contactSuggestions("zed", index: store.contacts),
+                       contactSuggestions("zed", messages: Array(store.messages.values), me: store.me), "same answer as scanning every email")
+    }
 }
