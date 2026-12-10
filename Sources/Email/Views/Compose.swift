@@ -19,6 +19,7 @@ struct ComposeView: View {
     @State private var showCc = false
     @State private var showBcc = false
     @State private var pick = 0   // highlighted suggestion; Tab moves it, Return adds it
+    @State private var dropTarget = false   // something attachable is being dragged over the draft
     enum Field { case to, cc, bcc }
 
     var body: some View {
@@ -135,13 +136,18 @@ struct ComposeView: View {
             var o = old; o.draftId = new.draftId; o.messageId = new.messageId
             if o != new { store.scheduleDraftSave(model) }
         }
-        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-            for p in providers {
-                _ = p.loadObject(ofClass: URL.self) { url, _ in
-                    if let url { DispatchQueue.main.async { attach([url]) } }
-                }
-            }
+        // Files, folders, photos and pictures dropped anywhere on the draft (the message text has its own, same rules).
+        .onDrop(of: [.fileURL, .image, .data], isTargeted: $dropTarget) { providers in
+            droppedProviders(providers) { urls in if !urls.isEmpty { attach(urls) } }
             return true
+        }
+        .overlay {
+            if dropTarget {
+                RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    .overlay(Label("Drop to attach", systemImage: "paperclip").font(.scaled(.callout).weight(.semibold))
+                        .padding(.horizontal, 14).padding(.vertical, 8).background(Capsule().fill(.regularMaterial)))
+                    .allowsHitTesting(false)
+            }
         }
     }
 

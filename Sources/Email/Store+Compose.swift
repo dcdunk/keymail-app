@@ -285,22 +285,113 @@ extension AppStore {
     }
 
     /// Adds files to a draft: from the Attach button, or dragged anywhere onto the compose window.
-    /// Stops at the account's size limit and says so, leaving the files already added.
+    /// Any kind of file works. Folders and packages (a Pages or Keynote document, an app) go as a .zip, like Finder's
+    /// Compress. Stops at the account's size limit and says so, leaving the files already added.
     func attach(_ urls: [URL], to model: ComposeModel) {
+        let acct = account(of: model.draft)
+        let cap = attachmentLimit(provider: isMicrosoft(acct) ? "outlook" : isICloud(acct) ? "icloud" : "gmail")
         for url in urls {
-            guard let data = try? Data(contentsOf: url) else { model.error = "Couldn't read \(url.lastPathComponent)."; continue }
-            let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-            let next = model.draft.files + [OutgoingFile(name: url.lastPathComponent, mimeType: mime, data: data)]
-            let acct = account(of: model.draft)
-            let cap = attachmentLimit(provider: isMicrosoft(acct) ? "outlook" : isICloud(acct) ? "icloud" : "gmail")
+            // Check the size before reading, so a 4 GB video is refused instead of loaded into memory.
+            let have = model.draft.files.reduce(0) { $0 + $1.data.count }
+            if (have + diskSize(url)) * 4 / 3 > cap.bytes { model.error = "Attachments are over \(cap.label)."; return }
+            guard let file = readAttachment(url) else { model.error = "Couldn't read \(url.lastPathComponent)."; continue }
+            let next = model.draft.files + [file]
             if attachmentsTooLarge(next, limit: cap.bytes) { model.error = "Attachments are over \(cap.label)."; return }
             model.draft.files = next
         }
     }
 }
 
-/// Files (not folders) dragged from Finder or the desktop.
+/// Bytes on disk: a file's size, or everything inside a folder or package.
+/// ponytail: a folder is judged by its unzipped size, so one that would only fit once compressed is refused.
+func diskSize(_ url: URL) -> Int {
+    let keys: Set<URLResourceKey> = [.isDirectoryKey, .totalFileAllocatedSizeKey, .fileSizeKey]
+    guard let v = try? url.resourceValues(forKeys: keys) else { return 0 }
+    if v.isDirectory != true { return v.fileSize ?? 0 }
+    let all = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys))
+    return (all?.allObjects as? [URL] ?? []).reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+}
+
+/// One attachment from a file on disk. Through NSFileCoordinator so a file that's only in iCloud Drive downloads
+/// first, and a folder or package comes back zipped (.forUploading).
+func readAttachment(_ url: URL) -> OutgoingFile? {
+    let folder = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+    var data: Data?, err: NSError?
+    NSFileCoordinator().coordinate(readingItemAt: url, options: folder ? .forUploading : [], error: &err) { data = try? Data(contentsOf: $0) }
+    guard let data else { return nil }
+    let name = folder ? url.lastPathComponent + ".zip" : url.lastPathComponent
+    let mime = folder ? "application/zip" : UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+    return OutgoingFile(name: name, mimeType: mime, data: data)
+}
+
+/// Files and folders dragged from Finder or the desktop.
 func droppedFiles(_ pb: NSPasteboard) -> [URL] {
-    let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-    return urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true }
+    pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+}
+
+/// Everything else a drag can carry, saved to a temporary folder so it attaches like a file:
+/// photos from Photos and files from other apps arrive as file promises; a picture dragged off a web page or
+/// out of Preview arrives as image data. `done` gets the saved files, on the main thread.
+func droppedPromisesAndImages(_ pb: NSPasteboard, done: @escaping ([URL]) -> Void) -> Bool {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Keymail drops/\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let promises = pb.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? []
+    if !promises.isEmpty {
+        let group = DispatchGroup(); var got: [URL] = []
+        for p in promises {
+            group.enter()
+            var left = max(p.fileTypes.count, 1)   // the handler runs once per promised file
+            p.receivePromisedFiles(atDestination: dir, options: [:], operationQueue: .main) { url, error in
+                if error == nil { got.append(url) }
+                left -= 1; if left == 0 { group.leave() }
+            }
+        }
+        group.notify(queue: .main) { done(got) }
+        return true
+    }
+    if let image = droppedImage(pb) {
+        let url = dir.appendingPathComponent(image.name)
+        guard (try? image.data.write(to: url)) != nil else { return false }
+        done([url]); return true
+    }
+    return false
+}
+
+/// Picture data on a drag (no file behind it). Keeps the original format when it's one mail apps show inline.
+func droppedImage(_ pb: NSPasteboard) -> (name: String, data: Data)? {
+    for (type, ext) in [(NSPasteboard.PasteboardType.png, "png"), (.init(UTType.jpeg.identifier), "jpg"), (.init(UTType.gif.identifier), "gif")] {
+        if let d = pb.data(forType: type) { return ("Image.\(ext)", d) }
+    }
+    guard let tiff = pb.data(forType: .tiff), let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return nil }
+    return ("Image.png", png)
+}
+
+/// SwiftUI's drop gives item providers rather than the pasteboard. Same rules: files and folders as they are,
+/// anything else (a promised photo, image data) copied to a temporary file first. Plain dragged text is skipped.
+func droppedProviders(_ providers: [NSItemProvider], done: @escaping ([URL]) -> Void) {
+    let group = DispatchGroup(); var got: [URL] = []
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Keymail drops/\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    for p in providers {
+        if p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            group.enter()
+            _ = p.loadObject(ofClass: URL.self) { url, _ in DispatchQueue.main.async { if let url { got.append(url) }; group.leave() } }
+            continue
+        }
+        let types = p.registeredTypeIdentifiers.compactMap { UTType($0) }
+        guard let type = types.first(where: { $0.conforms(to: .data) && !$0.conforms(to: .text) }) else { continue }
+        group.enter()
+        _ = p.loadFileRepresentation(forTypeIdentifier: type.identifier) { tmp, _ in
+            // The system deletes `tmp` when this returns, so copy it out now.
+            var saved: URL?
+            if let tmp {
+                let base = p.suggestedName ?? tmp.deletingPathExtension().lastPathComponent
+                let ext = tmp.pathExtension.isEmpty ? (type.preferredFilenameExtension ?? "") : tmp.pathExtension
+                let dest = dir.appendingPathComponent(ext.isEmpty || base.hasSuffix("." + ext) ? base : base + "." + ext)
+                if (try? FileManager.default.copyItem(at: tmp, to: dest)) != nil { saved = dest }
+            }
+            DispatchQueue.main.async { if let saved { got.append(saved) }; group.leave() }
+        }
+    }
+    group.notify(queue: .main) { done(got) }
 }

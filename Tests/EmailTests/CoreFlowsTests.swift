@@ -2,6 +2,7 @@ import XCTest
 import AppKit
 import SwiftUI
 import EmailCore
+import UniformTypeIdentifiers
 @testable import Email
 
 /// BULLETPROOF: the flows that must never break. Every change must keep these green (./build.sh runs them, and the
@@ -554,11 +555,13 @@ final class CoreFlowsTests: XCTestCase {
         try Data("%PDF-1.4".utf8).write(to: pdf); try Data([0xFF, 0xD8, 0xFF]).write(to: photo)
         let folder = dir.appendingPathComponent("A folder"); try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
-        // What Finder puts on the drag: two files and a folder. Folders aren't attachments.
+        try Data("notes".utf8).write(to: folder.appendingPathComponent("notes.txt"))
+
+        // What Finder puts on the drag: two files and a folder. The folder goes as a .zip, like Finder's Compress.
         let pb = NSPasteboard(name: .init("keymail-test-\(UUID().uuidString)")); defer { pb.releaseGlobally() }
         pb.clearContents(); pb.writeObjects([pdf, photo, folder] as [NSURL])
         let dropped = droppedFiles(pb)
-        XCTAssertEqual(dropped.map(\.lastPathComponent), ["Invoice.pdf", "photo.jpg"])
+        XCTAssertEqual(dropped.map(\.lastPathComponent), ["Invoice.pdf", "photo.jpg", "A folder"])
 
         // Dragged text is still just text, not an attachment.
         let text = NSPasteboard(name: .init("keymail-test-\(UUID().uuidString)")); defer { text.releaseGlobally() }
@@ -567,15 +570,90 @@ final class CoreFlowsTests: XCTestCase {
 
         let m = ComposeModel(draft: Draft(from: me), context: nil)
         store.attach(dropped, to: m)
-        XCTAssertEqual(m.draft.files.map(\.name), ["Invoice.pdf", "photo.jpg"], "dropped files become attachments")
-        XCTAssertEqual(m.draft.files.map(\.mimeType), ["application/pdf", "image/jpeg"])
+        XCTAssertEqual(m.draft.files.map(\.name), ["Invoice.pdf", "photo.jpg", "A folder.zip"], "dropped files become attachments")
+        XCTAssertEqual(m.draft.files.map(\.mimeType), ["application/pdf", "image/jpeg", "application/zip"])
+        XCTAssertEqual(m.draft.files.last?.data.prefix(2), Data("PK".utf8), "the folder really is a zip")
         XCTAssertNil(m.error)
 
         // Over the account's size limit: stops and says so, keeps what was already attached.
         let big = dir.appendingPathComponent("huge.mov"); try Data(count: 25_000_000).write(to: big)
         store.attach([big], to: m)
-        XCTAssertEqual(m.draft.files.count, 2)
+        XCTAssertEqual(m.draft.files.count, 3)
         XCTAssertTrue(m.error?.hasPrefix("Attachments are over") == true, m.error ?? "")
+    }
+
+    /// Every kind of file attaches: documents, media, archives, calendar files, unknown and extension-less files,
+    /// and packages like a Pages document (a folder underneath, sent zipped).
+    func testEveryKindOfFileAttaches() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let expected = ["Report.docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        "Budget.xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        "Deck.pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                        "clip.mp4": "video/mp4", "song.mp3": "audio/mpeg", "IMG_1.heic": "image/heic", "logo.svg": "image/svg+xml",
+                        "backup.zip": "application/zip", "invite.ics": "text/calendar", "data.csv": "text/csv",
+                        "weird.xyz123": "application/octet-stream", "README": "application/octet-stream"]
+        var urls: [URL] = []
+        for name in expected.keys.sorted() { let u = dir.appendingPathComponent(name); try Data("x".utf8).write(to: u); urls.append(u) }
+        let pages = dir.appendingPathComponent("Letter.pages")
+        try FileManager.default.createDirectory(at: pages, withIntermediateDirectories: true)
+        try Data("<xml/>".utf8).write(to: pages.appendingPathComponent("Index.xml"))
+        urls.append(pages)
+
+        let m = ComposeModel(draft: Draft(from: me), context: nil)
+        store.attach(urls, to: m)
+        XCTAssertNil(m.error)
+        XCTAssertEqual(m.draft.files.count, expected.count + 1)
+        for f in m.draft.files.dropLast() { XCTAssertEqual(f.mimeType, expected[f.name], f.name) }
+        XCTAssertEqual(m.draft.files.last?.name, "Letter.pages.zip", "a Pages document goes zipped, like Finder's Compress")
+        XCTAssertEqual(m.draft.files.last?.mimeType, "application/zip")
+    }
+
+    /// A picture dragged off a web page or out of Preview has no file behind it, only image data.
+    func testDroppedPictureDataBecomesAnAttachment() throws {
+        let img = NSImage(size: NSSize(width: 4, height: 4), flipped: false) { r in NSColor.red.setFill(); r.fill(); return true }
+        let tiff = try XCTUnwrap(img.tiffRepresentation)
+        let png = try XCTUnwrap(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
+        for (type, data) in [(NSPasteboard.PasteboardType.png, png), (.tiff, tiff)] {
+            let pb = NSPasteboard(name: .init("keymail-test-\(UUID().uuidString)")); defer { pb.releaseGlobally() }
+            pb.clearContents(); pb.setData(data, forType: type)
+            let got = expectation(description: "saved")
+            var urls: [URL] = []
+            XCTAssertTrue(droppedPromisesAndImages(pb) { urls = $0; got.fulfill() })
+            wait(for: [got], timeout: 5)
+            let m = ComposeModel(draft: Draft(from: me), context: nil)
+            store.attach(urls, to: m)
+            XCTAssertEqual(m.draft.files.map(\.name), ["Image.png"], "\(type.rawValue) arrives as a PNG")
+            XCTAssertEqual(m.draft.files.first?.mimeType, "image/png")
+            XCTAssertNotNil(NSImage(data: m.draft.files.first?.data ?? Data()), "the attachment is a real picture")
+        }
+        // Plain dragged text is not an attachment.
+        let text = NSPasteboard(name: .init("keymail-test-\(UUID().uuidString)")); defer { text.releaseGlobally() }
+        text.clearContents(); text.setString("hello", forType: .string)
+        XCTAssertFalse(droppedPromisesAndImages(text) { _ in XCTFail("text should not attach") })
+    }
+
+    /// Drops on the rest of the draft come through SwiftUI as item providers: files, folders and photos attach,
+    /// keeping the name the other app gave them; dragged text doesn't.
+    func testDroppedItemProvidersAttach() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let pdf = dir.appendingPathComponent("Lease.pdf"); try Data("%PDF-1.4".utf8).write(to: pdf)
+        let file = try XCTUnwrap(NSItemProvider(contentsOf: pdf))
+        let photo = NSItemProvider(item: Data([0xFF, 0xD8, 0xFF, 0xE0]) as NSData, typeIdentifier: UTType.jpeg.identifier)
+        photo.suggestedName = "Beach"
+        let text = NSItemProvider(object: "just words" as NSString)
+
+        let got = expectation(description: "loaded")
+        var urls: [URL] = []
+        droppedProviders([file, photo, text]) { urls = $0; got.fulfill() }
+        wait(for: [got], timeout: 5)
+        let m = ComposeModel(draft: Draft(from: me), context: nil)
+        store.attach(urls, to: m)
+        XCTAssertEqual(Set(m.draft.files.map(\.name)), ["Lease.pdf", "Beach.jpeg"], "text isn't attached")
+        XCTAssertEqual(Set(m.draft.files.map(\.mimeType)), ["application/pdf", "image/jpeg"])
     }
 
     func testUnreadOnlyKeepsTheOpenedEmailInPlace() {

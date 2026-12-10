@@ -371,17 +371,26 @@ private final class BodyTextView: NSTextView {
         return lines.last(where: { $0.start <= r.location })?.kind != nil
     }
     override func paste(_ sender: Any?) { super.paste(sender); formatter?.normalize() }
-    // A file dropped on the message was ignored or pasted in as its file name; it's an attachment instead.
-    override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { droppedFiles(s.draggingPasteboard).isEmpty ? super.draggingEntered(s) : .copy }
-    override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation { droppedFiles(s.draggingPasteboard).isEmpty ? super.draggingUpdated(s) : .copy }
+    // Anything dropped on the message that isn't text becomes an attachment: files and folders from Finder, photos
+    // from Photos (file promises), pictures dragged off a web page. Text still drops in as text.
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        super.acceptableDragTypes + NSFilePromiseReceiver.readableDraggedTypes.map { .init($0) } + [.fileURL, .png, .tiff]
+    }
+    private func carriesAttachment(_ pb: NSPasteboard) -> Bool {
+        !droppedFiles(pb).isEmpty || pb.canReadObject(forClasses: [NSFilePromiseReceiver.self]) || droppedImage(pb) != nil
+    }
+    override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { carriesAttachment(s.draggingPasteboard) ? .copy : super.draggingEntered(s) }
+    override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation { carriesAttachment(s.draggingPasteboard) ? .copy : super.draggingUpdated(s) }
     override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
-        let files = droppedFiles(s.draggingPasteboard)
-        guard !files.isEmpty, let onFiles = formatter?.onFiles else { return super.performDragOperation(s) }
-        onFiles(files)
-        return true
+        let pb = s.draggingPasteboard
+        guard carriesAttachment(pb), let onFiles = formatter?.onFiles else { return super.performDragOperation(s) }
+        let files = droppedFiles(pb)
+        if !files.isEmpty { onFiles(files); return true }
+        return droppedPromisesAndImages(pb) { if !$0.isEmpty { onFiles($0) } }
     }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        updateDragTypeRegistration()   // picks up the extra types above
         if formatter?.pendingFocus == true { DispatchQueue.main.async { self.formatter?.focus() } }
     }
     override func resignFirstResponder() -> Bool {
