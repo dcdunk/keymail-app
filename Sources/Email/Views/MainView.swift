@@ -124,14 +124,7 @@ struct Header: View {
                 .scrollDisabled(!layout.compact)
                 .fixedSize(horizontal: !layout.compact, vertical: false)
             }
-            Spacer()
-            let away = store.vacations.filter { (store.state.activeAccount == nil || $0.key == store.state.activeAccount) && $0.value.isActive() }
-            if !away.isEmpty {
-                Button { store.openSettings() } label: {
-                    Label("Out of office", systemImage: "airplane").font(.scaled(.callout)).foregroundStyle(.orange)
-                        .padding(.horizontal, 10).padding(.vertical, 6).background(Capsule().fill(Color.orange.opacity(0.12)))
-                }.buttonStyle(.plain).handCursor().help("Auto-reply is on for " + away.keys.map(store.label).joined(separator: ", ") + ". Change it in Settings → Gmail.")
-            }
+            // Compose and Fetch mail sit with the inbox controls on the left; app-wide buttons stay on the right.
             if store.showsTopBarButton("Compose") {
             Button { store.compose() } label: {
                 Image(systemName: "square.and.pencil").font(.scaled(size: 15, weight: .medium))
@@ -139,12 +132,6 @@ struct Header: View {
             }
             .buttonStyle(.plain).foregroundStyle(.primary).glass(Circle(), interactive: true)
             .help("New email (\(Hotkeys.label("c")))").coachAnchor("compose")
-            }
-            // Search button: an entry point for mouse users, and something for the search tip to point at.
-            if store.showsTopBarButton("Search") {
-            Button { store.searchOpen = true } label: { Image(systemName: "magnifyingglass").frame(width: 34, height: 34).contentShape(Circle()) }
-                .buttonStyle(.plain).foregroundStyle(.secondary).glass(Circle(), interactive: true)
-                .help("Search (/)").coachAnchor("search")
             }
             if store.showsTopBarButton("Fetch mail") {
             Button { Task { await store.tick() } } label: {
@@ -154,6 +141,20 @@ struct Header: View {
             }
             .buttonStyle(.plain).foregroundStyle(.secondary).glass(Circle(), interactive: true)
             .disabled(store.syncing).help("Fetch mail (⌘R)")
+            }
+            Spacer()
+            let away = store.vacations.filter { (store.state.activeAccount == nil || $0.key == store.state.activeAccount) && $0.value.isActive() }
+            if !away.isEmpty {
+                Button { store.openSettings() } label: {
+                    Label("Out of office", systemImage: "airplane").font(.scaled(.callout)).foregroundStyle(.orange)
+                        .padding(.horizontal, 10).padding(.vertical, 6).background(Capsule().fill(Color.orange.opacity(0.12)))
+                }.buttonStyle(.plain).handCursor().help("Auto-reply is on for " + away.keys.map(store.label).joined(separator: ", ") + ". Change it in Settings → Gmail.")
+            }
+            // Search button: an entry point for mouse users, and something for the search tip to point at.
+            if store.showsTopBarButton("Search") {
+            Button { store.searchOpen = true } label: { Image(systemName: "magnifyingglass").frame(width: 34, height: 34).contentShape(Circle()) }
+                .buttonStyle(.plain).foregroundStyle(.secondary).glass(Circle(), interactive: true)
+                .help("Search (/)").coachAnchor("search")
             }
             if store.showsTopBarButton("Settings") {
             Button { store.openSettings() } label: { Image(systemName: "gearshape").frame(width: 34, height: 34).contentShape(Circle()) }
