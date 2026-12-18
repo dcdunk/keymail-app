@@ -11,4 +11,4 @@ These are guarded by `Tests/EmailTests/CoreFlowsTests.swift`.
 - Adding a keyboard command, palette command or row action? Add it to CoreFlowsTests in the same change.
 - Changing send, sync or parsing code? Add or update a test that shows mail still sends and arrives.
 - Never weaken or delete a CoreFlowsTests assertion to make a change pass. Fix the change instead.
-- Tests run against an isolated store (`AppFlavor.isTesting`): temp folder, throwaway key, separate Keychain name.
+- Tests run against an isolated store (`AppFlavor.isTesting`): temp folder, throwaway key, in-memory Keychain (never the Mac's).

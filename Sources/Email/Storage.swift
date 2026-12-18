@@ -102,6 +102,7 @@ enum CacheKey {
 
     enum Lookup { case found(SymmetricKey), missing, refused }
     static func lookup(_ service: String) -> Lookup {
+        if AppFlavor.isTesting { return .missing }   // tests never ask the Mac's Keychain
         var out: AnyObject?
         let q = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account, kSecReturnData: true] as CFDictionary
         switch SecItemCopyMatching(q, &out) {
@@ -151,12 +152,16 @@ func setAsideToRestore(_ names: [String]) -> [(String, String)] {
 enum Keychain {
     /// Entries written by this and later builds. The older name stays readable: entries some earlier builds
     /// created can't be replaced by a differently signed build, which silently kept stale sign-ins.
-    static let service = AppFlavor.isTesting ? "Keymail-Tests.token" : AppFlavor.isDemo ? "Email-Demo.google-refresh-token.v2" : "Email.google-refresh-token.v2"
+    static let service = AppFlavor.isDemo ? "Email-Demo.google-refresh-token.v2" : "Email.google-refresh-token.v2"
     static let legacyService = AppFlavor.isDemo ? "Email-Demo.google-refresh-token" : "Email.google-refresh-token"
+
+    /// Tests keep entries here, in memory, and never call the Mac's Keychain. Nil in the real app.
+    private static let fake: OSAllocatedUnfairLock<[String: String]>? = AppFlavor.isTesting ? .init(initialState: [:]) : nil
 
     /// True once the Keychain has it.
     @discardableResult
     static func set(_ value: String, for account: String) -> Bool {
+        if let fake { fake.withLock { $0[account] = value }; return true }
         let q = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account] as CFDictionary
         var status = SecItemUpdate(q, [kSecValueData: Data(value.utf8)] as CFDictionary)
         // Not found, or an entry this build may not change (made by a differently signed build): replace it outright.
@@ -170,8 +175,12 @@ enum Keychain {
         AuthLog.log.notice("keychain save \(account, privacy: .public): status=\(status) readback=\(get(account) == value)")
         return status == errSecSuccess
     }
-    static func get(_ account: String) -> String? { read(service, account) ?? read(legacyService, account) }
+    static func get(_ account: String) -> String? {
+        if let fake { return fake.withLock { $0[account] } }
+        return read(service, account) ?? read(legacyService, account)
+    }
     static func delete(_ account: String) {
+        if let fake { fake.withLock { $0[account] = nil }; return }
         SecItemDelete(query(service, account)); SecItemDelete(query(legacyService, account))
     }
 
