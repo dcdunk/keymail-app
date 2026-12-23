@@ -250,7 +250,11 @@ public func proxyRemoteImages(_ html: String) -> String {
         }
         return out + ns.substring(from: pos)
     }
-    return each(tag, html) { each(attr, $0) { each(url, $0) { "kmimg-" + $0.lowercased() } } }
+    return each(tag, html) {
+        let out = each(attr, $0) { each(url, $0) { "kmimg-" + $0.lowercased() } }
+        // Lets dark mode read the picture's pixels (Thread.swift, inkScript). A plain http picture would stop loading with it.
+        return out == $0 || out.range(of: "http://", options: .caseInsensitive) != nil ? out : "<img crossorigin=\"anonymous\"" + out.dropFirst(4)
+    }
 }
 
 /// True when an HTML email would load something from the internet (images, CSS backgrounds, fonts).

@@ -555,14 +555,12 @@ struct EmailWebView: NSViewRepresentable {
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
-        /// Dark mode: logos with see-through backgrounds (black ink) would vanish on the dark page, so images get a
-        /// white backing. Photos cover it completely. Skips tracking pixels and thin spacer images used for layout.
-        /// Runs in the app's own script world; the email's scripts stay disabled. The class only has a style in dark mode.
         /// Dark mode rules, applied to every element of the email:
-        ///  1. Images are never changed.
+        ///  1. Images are left to inkScript, below.
         ///  2. Light backgrounds become dark, keeping their hue.
         ///  3. Dark text and borders become light, keeping their hue (links stay blue).
-        ///  4. Mid-tone and dark backgrounds (buttons, banners) stay as designed.
+        ///  4. Mid-tone and dark backgrounds (buttons, banners) stay as designed, except a near-black button that sat on
+        ///     a light background: it gets lighter, or only its label would show on the dark page.
         ///  5. Anything drawn on a background image is left alone.
         /// Safe to run more than once: already-dark backgrounds and light text are skipped.
         static let darkScript = """
@@ -595,19 +593,63 @@ struct EmailWebView: NSViewRepresentable {
         if(bi&&bi!=='none'&&!/url\\(/.test(bi)){var g=rgb(bi);if(g&&lum(g)>.6){el.style.setProperty('background-image','none','important');el.style.setProperty('background-color',dark(g),'important');el.setAttribute('data-lm-bg','1')}}
         ['top','right','bottom','left'].forEach(function(side){var w=parseFloat(cs['border-'+side+'-width']),bc=rgb(cs['border-'+side+'-color']);
         if(w>0&&bc&&lum(bc)<.35)el.style.setProperty('border-'+side+'-color',setL(bc,.45),'important')})});
+        /* A near-black button (an element that is one link and nothing else) on a page that was light. */
+        all.forEach(function(el){var bg=rgb(getComputedStyle(el).backgroundColor),t=el.textContent.trim();
+        if(!bg||bg[3]<.5||lum(bg)>.22||!t||el.hasAttribute('data-lm-bg')||el.hasAttribute('data-lm-btn')||el.offsetHeight>90)return;
+        var a=el.tagName==='A'?[el]:el.querySelectorAll('a');if(a.length!==1||a[0].textContent.trim()!==t)return;
+        for(var p=el.parentElement;p;p=p.parentElement){var c=rgb(getComputedStyle(p).backgroundColor);
+        if(c&&c[3]>.5){if(!p.hasAttribute('data-lm-bg')&&!p.hasAttribute('data-lm-btn'))return;break}}
+        el.style.setProperty('background-color',setL(bg,.3),'important');el.setAttribute('data-lm-btn','1')});
         /* 2. Dark text becomes light only where the colour behind it really is dark now, so text can never end up
               light-on-light (or be changed on top of a picture). */
         [].slice.call(document.querySelectorAll('html, body, body *')).filter(function(el){return !media.test(el.tagName)}).forEach(function(el){var fg=rgb(getComputedStyle(el).color),bg=behind(el);
         if(fg&&bg&&lum(fg)<.6&&lum(bg)<.5)el.style.setProperty('color',setL(fg,.86-lum(fg)*.4),'important')});})();0
         """
 
-        static let plateScript = """
-        if(document.documentElement.classList.contains('lm-dark'))document.querySelectorAll('img').forEach(function(i){var w=i.clientWidth,h=i.clientHeight;
+        /// Dark mode for logos and icons with see-through backgrounds: ink too dark to see on the dark page is redrawn
+        /// light with a hint of its own hue. Colors that already show, solid pictures and photos stay as sent.
+        /// Works on each separate shape, so in one logo the black letters change and the orange carrot doesn't, and a
+        /// dark shape with white inside it (an App Store badge) is left alone: lightening it would hide the white.
+        /// The old white backing (lm-plate) is only for what can't be redrawn: pictures whose pixels can't be read
+        /// (plain http), dark cut-out photos and GIFs. Skips tracking pixels, spacers and anything on a sender's own dark background.
+        /// shortcut: a GIF without .gif in its address that has dark ink stops animating; pass the type from ImageFetcher if it comes up.
+        static let inkScript = """
+        if(document.documentElement.classList.contains('lm-dark'))document.querySelectorAll('img:not([data-lm-ink])').forEach(function(i){var w=i.clientWidth,h=i.clientHeight;
         if(!i.complete||!i.naturalWidth||w<=12||h<=12||w/h>=12||h/w>=12)return;
         for(var p=i.parentElement,n=0;p&&n<6;p=p.parentElement,n++){if(getComputedStyle(p).backgroundImage!=='none')return;}
         for(var q=i.parentElement;q&&q!==document.body;q=q.parentElement){var c=getComputedStyle(q).backgroundColor;
         if(c&&c!=='transparent'&&!/rgba\\([^)]*,\\s*0\\)$/.test(c)){if(!q.hasAttribute('data-lm-bg'))return;break}}
-        i.classList.add('lm-plate')});0
+        i.setAttribute('data-lm-ink','1');
+        function plate(){i.classList.add('lm-plate')}
+        var W=i.naturalWidth,H=i.naturalHeight,N=W*H;if(N>4e6)return plate();
+        var cv=document.createElement('canvas'),g=cv.getContext('2d'),im,d;cv.width=W;cv.height=H;
+        try{g.drawImage(i,0,0,W,H);im=g.getImageData(0,0,W,H);d=im.data}catch(e){return plate()}
+        /* Contrast with the page below 2.5:1 = too dark to see. a = how solid the ink is: the page shows through the rest. */
+        function lin(v){v/=255;return v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4)}
+        var L=[];for(var v=0;v<256;v++)L.push(lin(v));
+        function hidden(o,a){function on(v){return L[Math.round(v*a+30*(1-a))]}return .2126*on(d[o])+.7152*on(d[o+1])+.0722*on(d[o+2])<.108}
+        var solid=0,dim=0,tones={},count=0;
+        for(var o=0;o<d.length;o+=4){if(d[o+3]<26)continue;solid++;if(hidden(o,1))dim++;
+        var k=(d[o]>>4)<<8|(d[o+1]>>4)<<4|d[o+2]>>4;if(!tones[k]){tones[k]=1;count++}}
+        if(solid>N*.97)return;
+        if(count>200){if(dim>solid/2)plate();return}
+        /* One connected shape at a time, judged by its most solid part, so soft edges and shadows don't count as ink. */
+        var seen=new Uint8Array(N),stack=new Int32Array(N),changed=false;
+        for(var s=0;s<N;s++){if(seen[s]||!d[s*4+3])continue;
+        var end=1,dark=0,light=0,top=0;stack[0]=s;seen[s]=1;
+        for(var at=0;at<end;at++){var x=stack[at],X=x%W,f;top=Math.max(top,d[x*4+3]);
+        for(var dy=-W;dy<=W;dy+=W)for(var dx=-1;dx<2;dx++){var y=x+dy+dx;
+        if(y>=0&&y<N&&X+dx>=0&&X+dx<W&&!seen[y]&&d[y*4+3]){seen[y]=1;stack[end++]=y}}}
+        if(top<64)continue;
+        for(at=0;at<end;at++){f=stack[at]*4;if(d[f+3]<=top/2)continue;
+        if(hidden(f,top/255))dark++;else if(d[f]>200&&d[f+1]>200&&d[f+2]>200)light++}
+        if(!dark||light>dark*.05)continue;
+        changed=true;
+        for(at=0;at<end;at++){f=stack[at]*4;if(!hidden(f,top/255))continue;
+        var m=.299*d[f]+.587*d[f+1]+.114*d[f+2];for(var j=0;j<3;j++)d[f+j]=228-m*.4+(d[f+j]-m)*.35}}
+        if(!changed)return;
+        if(/\\.gif([?#]|$)|^data:image\\/gif/i.test(i.currentSrc||i.src))return plate();
+        g.putImageData(im,0,0);i.style.setProperty('content','url('+cv.toDataURL()+')','important')});0
         """
         struct Input: Equatable { let html, padding: String, opacity: Double, dark, themed, blockRemote: Bool }
         var input: Input?
@@ -626,7 +668,7 @@ struct EmailWebView: NSViewRepresentable {
         }
         func measure(_ w: WKWebView, after delay: Double, plates: Bool) {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak w] in
-                if plates { w?.evaluateJavaScript(Self.plateScript) }
+                if plates { w?.evaluateJavaScript(Self.inkScript) }
                 w?.evaluateJavaScript("Math.ceil(Math.max(document.body.getBoundingClientRect().height, document.body.scrollHeight))") { r, _ in
                     if let h = r as? CGFloat { self?.onHeight(h) } else if let h = r as? Double { self?.onHeight(CGFloat(h)) }
                 }
@@ -693,7 +735,7 @@ final class ImageFetcher: NSObject, WKURLSchemeHandler {
                 }
                 let type = http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"
                 task.didReceive(HTTPURLResponse(url: task.request.url!, statusCode: http.statusCode, httpVersion: nil,
-                                                headerFields: ["Content-Type": type])!)
+                                                headerFields: ["Content-Type": type, "Access-Control-Allow-Origin": "*"])!)
                 task.didReceive(data)
                 task.didFinish()
             }

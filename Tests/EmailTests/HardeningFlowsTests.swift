@@ -14,6 +14,7 @@ final class HardeningFlowsTests: XCTestCase {
     final class Server {
         let listener: NWListener
         private(set) var hits = 0
+        var body = Data()   // what every request gets back
         init() throws {
             let p = NWParameters.tcp; p.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
             listener = try NWListener(using: p)
@@ -28,7 +29,8 @@ final class HardeningFlowsTests: XCTestCase {
                     conn.start(queue: .main)
                     conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] _, _, _, _ in
                         self?.hits += 1
-                        conn.send(content: Data("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8), completion: .contentProcessed { _ in conn.cancel() })
+                        let body = self?.body ?? Data()
+                        conn.send(content: Data("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8) + body, completion: .contentProcessed { _ in conn.cancel() })
                     }
                 }
                 listener.start(queue: .main)
