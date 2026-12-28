@@ -64,6 +64,31 @@ final class MimeTests: XCTestCase {
         XCTAssertEqual(threadKey(["message-id": "<root@x>"]), "<root@x>")
     }
 
+    /// Some senders leave HTML codes in the subject and the plain-text version ("Eve &amp; Day" showed as is).
+    func testSubjectsAndPreviewsAreReadableFromEveryProvider() {
+        let subject = "New Year’s Eve &amp; New Year’s Day", clean = "New Year’s Eve & New Year’s Day"
+        let body = "Hi &zwnj; &zwnj; \u{034F} \u{200C}\u{FEFF} Media &amp;\r\n Baz &emsp; <a href=\"https://x.com\">link</a> by <sam@x.com> 👨‍👩‍👧"
+        let preview = "Hi Media & Baz link by <sam@x.com> 👨‍👩‍👧"
+        let imap = messageFromRaw(Data("Subject: \(encodeHeader(subject))\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n\(body)".utf8),
+                                  uid: 1, flags: [], account: "me@icloud.com", inInbox: true)
+        let gmail = parseMessage(["id": "1", "threadId": "t", "snippet": body,
+                                  "payload": ["headers": [["name": "Subject", "value": subject]]]], account: "me@gmail.com")!
+        let graph = messageFromGraph(["id": "1", "conversationId": "c", "subject": subject, "bodyPreview": body],
+                                     account: "me@outlook.com", inInbox: true)!
+        for m in [imap, gmail, graph] { XCTAssertEqual(m.subject, clean); XCTAssertEqual(m.snippet, preview) }
+        // Padding before the real text doesn't use up the preview.
+        XCTAssertEqual(previewText(String(repeating: "&zwnj;&nbsp;", count: 300) + "Kickoff at 7"), "Kickoff at 7")
+        XCTAssertEqual(previewText("AT&T: 3 < 5, see <https://x.com>"), "AT&T: 3 < 5, see <https://x.com>")
+    }
+
+    /// Decoding must not let a subject add its own header lines (like a hidden Bcc) to your reply.
+    func testDecodedSubjectCannotAddHeadersToAReply() {
+        let m = messageFromRaw(Data("From: a@x.com\r\nSubject: Hi&#13;&#10;Bcc: evil@x.com\r\n\r\nyo".utf8),
+                               uid: 1, flags: [], account: "me@icloud.com", inInbox: true)
+        XCTAssertEqual(m.subject, "Hi Bcc: evil@x.com")
+        XCTAssertFalse(buildRaw(replyDraft(to: m, me: "me@icloud.com", all: false)).contains("\nBcc:"))
+    }
+
     func testImportanceHeuristic() {
         XCTAssertTrue(likelyImportant(["from": "Maya <maya@x.com>"]))
         XCTAssertFalse(likelyImportant(["from": "Shop <news@shop.com>", "list-unsubscribe": "<https://x>"]))

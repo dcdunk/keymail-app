@@ -13,7 +13,7 @@ final class ResponsivenessTests: XCTestCase {
     var store: AppStore!
 
     override func setUp() async throws {
-        _ = NSApplication.shared
+        NSApplication.shared.setActivationPolicy(.prohibited)   // never takes focus from whoever is using this Mac
         reset()
         UserDefaults.standard.set("split", forKey: "inboxLayout")
         UserDefaults.standard.set(true, forKey: "contextPinned")
@@ -46,6 +46,7 @@ final class ResponsivenessTests: XCTestCase {
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1500, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
         win.isReleasedWhenClosed = false
         win.contentView = NSHostingView(rootView: RootView().environmentObject(store).environmentObject(store.calendar))
+        win.alphaValue = 0   // a real window, but nothing pops up on screen
         win.orderFrontRegardless()
         defer { win.close() }
         pump(1)

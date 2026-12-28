@@ -415,7 +415,7 @@ final class AppStore: ObservableObject {
     init() {
         // A missing or outdated cache must force a full resync, or history sync would skip old mail.
         let cache = Disk.load("cache2.json", as: Cache.self) ?? { state.historyIds = [:]; return Cache() }()
-        messages = Dictionary(cache.messages.map { ($0.key, $0) }, uniquingKeysWith: { $1 })
+        messages = Dictionary(cache.messages.map { ($0.key, $0.withReadableSubjectAndPreview()) }, uniquingKeysWith: { $1 })
         labelNames = cache.labelNames
         // Here, not in start(): that runs after the first layout, and a freeze can begin during it.
         if !AppFlavor.isTesting { FreezeRecorder.shared.start { [weak self] in self?.freezeSnapshot ?? "" } }

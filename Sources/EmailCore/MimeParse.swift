@@ -163,7 +163,7 @@ public func messageFromRaw(_ raw: Data, uid: Int, flags: [String], account: Stri
     if flags.contains("\\Flagged") { labels.append("STARRED") }
     if likelyImportant(h) { labels.append("IMPORTANT") }
     var m = Message(id: "\(uid)", threadId: threadKey(h), account: account, from: h["from"] ?? "", to: h["to"] ?? "", cc: h["cc"] ?? "",
-                    subject: h["subject"] ?? "(no subject)", date: parseMailDate(h["date"]) ?? Date(), labelIds: labels,
+                    subject: h["subject"].map(oneLine) ?? "(no subject)", date: parseMailDate(h["date"]) ?? Date(), labelIds: labels,
                     messageIdHeader: h["message-id"] ?? "", references: h["references"] ?? "",
                     listUnsubscribe: h["list-unsubscribe"] ?? "", listUnsubscribePost: h["list-unsubscribe-post"] != nil,
                     html: p.html.map { html in
@@ -178,7 +178,7 @@ public func messageFromRaw(_ raw: Data, uid: Int, flags: [String], account: Stri
     m.calendar = p.calendar ?? p.attachments.first { $0.ref.mimeType == "text/calendar" || $0.ref.name.lowercased().hasSuffix(".ics") }
         .map { String(decoding: $0.data, as: UTF8.self) }
     m.authFailed = authenticationFailed(h["authentication-results"])
-    m.snippet = String(m.plainText.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ").prefix(160))
+    m.snippet = previewText(m.plainText)
     return m
 }
 

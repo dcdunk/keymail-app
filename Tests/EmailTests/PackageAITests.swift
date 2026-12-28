@@ -12,7 +12,7 @@ final class PackageAITests: XCTestCase {
     let ups = "1Z999AA10123456784"
 
     override func setUp() async throws {
-        _ = NSApplication.shared
+        NSApplication.shared.setActivationPolicy(.prohibited)   // never takes focus from whoever is using this Mac
         store = AppStore()
         store.messages = [:]; store.state = SavedState(); store.state.accounts = ["you@gmail.com"]
         for m in store.demoMessages("you@gmail.com") { store.messages[m.key] = m }

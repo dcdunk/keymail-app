@@ -10,7 +10,7 @@ final class LiveTrackingTests: XCTestCase {
     var asked: [URLRequest] = []
 
     override func setUp() async throws {
-        _ = NSApplication.shared
+        NSApplication.shared.setActivationPolicy(.prohibited)   // never takes focus from whoever is using this Mac
         UserDefaults.standard.removePersistentDomain(forName: Bundle.main.bundleIdentifier ?? "xctest")
         store = AppStore()
         store.messages = [:]; store.state = SavedState(); store.state.accounts = ["you@gmail.com"]

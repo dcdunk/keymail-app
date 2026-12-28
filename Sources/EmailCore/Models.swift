@@ -314,7 +314,9 @@ public func decodeEntities(_ s: String) -> String {
     var out = s
     let named = [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&#x27;", "'"), ("&apos;", "'"),
                  ("&middot;", "·"), ("&bull;", "•"), ("&ndash;", "–"), ("&mdash;", "—"), ("&hellip;", "…"), ("&copy;", "©"),
-                 ("&reg;", "®"), ("&trade;", "™"), ("&rsquo;", "’"), ("&lsquo;", "‘"), ("&rdquo;", "”"), ("&ldquo;", "“"), ("&zwnj;", "")]
+                 ("&reg;", "®"), ("&trade;", "™"), ("&rsquo;", "’"), ("&lsquo;", "‘"), ("&rdquo;", "”"), ("&ldquo;", "“"), ("&zwnj;", ""),
+                 ("&emsp;", " "), ("&ensp;", " "), ("&thinsp;", " "), ("&zwj;", ""), ("&shy;", ""), ("&lrm;", ""), ("&rlm;", ""),
+                 ("&euro;", "€"), ("&pound;", "£"), ("&eacute;", "é")]
     for (k, v) in named { out = out.replacingOccurrences(of: k, with: v) }
     // Numeric entities: &#183; and &#xB7;
     if let re = try? NSRegularExpression(pattern: "&#(x?)([0-9a-fA-F]+);") {
@@ -326,6 +328,33 @@ public func decodeEntities(_ s: String) -> String {
         }
     }
     return out.replacingOccurrences(of: "&amp;", with: "&")
+}
+
+/// One line of readable text: "&amp;" becomes "&", and runs of spaces, line breaks and the invisible characters
+/// senders pad previews with become a single space. Line breaks must go: a reply puts this subject in a mail header.
+public func oneLine(_ s: String) -> String {
+    decodeEntities(s).components(separatedBy: .whitespacesAndNewlines)
+        .filter { !$0.unicodeScalars.allSatisfy(\.properties.isDefaultIgnorableCodePoint) }.joined(separator: " ")
+}
+
+/// The preview line for an email. Some senders put HTML in the plain-text version, so its tags go too (even one cut off
+/// at the end); "<sam@x.com>" and "<https://…>" stay.
+public func previewText(_ s: String) -> String {
+    let tags = "(?i)</?(a|b|i|u|p|br|hr|h[1-6]|em|strong|div|span|font|img|table|tbody|tr|td|ul|ol|li)(\\s[^<>]*|/)?(>|$)"
+    return String(oneLine(String(s.prefix(20_000)).replacingOccurrences(of: tags, with: " ", options: .regularExpression)).prefix(200))
+}
+
+extension Message {
+    /// Cleans the subject and preview of mail saved before they were cleaned on arrival. Your own drafts stay as you typed them.
+    public func withReadableSubjectAndPreview() -> Message {
+        guard !labelIds.contains("DRAFT") else { return self }
+        var m = self
+        m.subject = oneLine(subject)
+        // A preview saved with raw codes was cut short by them, so make it again from the text.
+        let raw = snippet.range(of: "&#?[A-Za-z0-9]+;|<[A-Za-z/]", options: .regularExpression) != nil
+        m.snippet = previewText(raw ? text.flatMap { $0.isEmpty ? nil : $0 } ?? snippet : snippet)
+        return m
+    }
 }
 
 public func escapeHTML(_ s: String) -> String {

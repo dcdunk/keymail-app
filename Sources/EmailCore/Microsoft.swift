@@ -55,8 +55,8 @@ public func messageFromGraph(_ j: [String: Any], account: String, inInbox: Bool)
     let date = (j["receivedDateTime"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) } ?? Date()
     var m = Message(id: id, threadId: thread, account: account, from: graphAddress(j["from"]) ?? "",
                     to: graphAddresses(j["toRecipients"]), cc: graphAddresses(j["ccRecipients"]),
-                    subject: (j["subject"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "(no subject)",
-                    snippet: (j["bodyPreview"] as? String ?? "").replacingOccurrences(of: "\r\n", with: " "),
+                    subject: (j["subject"] as? String).flatMap { $0.isEmpty ? nil : oneLine($0) } ?? "(no subject)",
+                    snippet: previewText(j["bodyPreview"] as? String ?? ""),
                     date: date, labelIds: labels, messageIdHeader: j["internetMessageId"] as? String ?? "")
     let replyTo = graphAddresses(j["replyTo"])
     if !replyTo.isEmpty { m.replyTo = replyTo }

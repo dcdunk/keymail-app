@@ -21,7 +21,7 @@ final class CoreFlowsTests: XCTestCase {
     var store: AppStore!
 
     override func setUp() async throws {
-        _ = NSApplication.shared
+        NSApplication.shared.setActivationPolicy(.prohibited)   // never takes focus from whoever is using this Mac
         UserDefaults.standard.removePersistentDomain(forName: Bundle.main.bundleIdentifier ?? "xctest")
         store = AppStore()
         store.messages = [:]
@@ -324,6 +324,7 @@ final class CoreFlowsTests: XCTestCase {
     func testCommandKPutsCursorInPaletteBox() {
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
         win.contentView = NSHostingView(rootView: PaletteHost().environmentObject(store)) // palette pops in over a live window, like MainView
+        win.alphaValue = 0   // a real window, but nothing pops up on screen
         win.makeKeyAndOrderFront(nil)
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         press("k", code: 40, .command); XCTAssertTrue(store.paletteOpen)
@@ -370,6 +371,7 @@ final class CoreFlowsTests: XCTestCase {
         let fmt = BodyFormatter()
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
         win.contentView = NSHostingView(rootView: ComposeBody(text: Binding(get: { body }, set: { body = $0 }), fmt: fmt).frame(width: 560, height: 300))
+        win.alphaValue = 0   // a real window, but nothing pops up on screen
         win.makeKeyAndOrderFront(nil)
         defer { win.orderOut(nil); resetUI() }
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
@@ -414,6 +416,7 @@ final class CoreFlowsTests: XCTestCase {
         let fmt = BodyFormatter()
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
         win.contentView = NSHostingView(rootView: ComposeBody(text: Binding(get: { body }, set: { body = $0 }), fmt: fmt).frame(width: 560, height: 300))
+        win.alphaValue = 0   // a real window, but nothing pops up on screen
         win.makeKeyAndOrderFront(nil)
         defer { win.orderOut(nil); resetUI() }
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
@@ -974,6 +977,19 @@ final class CoreFlowsTests: XCTestCase {
         XCTAssertEqual(store.filteredCommands.first?.title.hasPrefix("Layout: agentic"), true, "⌘K reaches the Agentic layout")
         press("\r", code: 36)
         XCTAssertEqual(store.inboxLayout, "agent")
+    }
+
+    /// Mail saved by an older version (raw "&amp;" in the subject and preview) shows properly after updating.
+    func testSavedMailWithRawCodesIsReadableAfterReopening() {
+        defer { Disk.save(Cache(), "cache2.json") }
+        let old = Message(id: "1", threadId: "t", account: me, from: "Vet <v@x.com>", subject: "Eve &amp; Day",
+                          snippet: "Hours &zwnj; &zw", text: "Hours &zwnj; &zwnj; &amp; closures")
+        var draft = old; draft.id = "2"; draft.labelIds = ["DRAFT"]
+        Disk.save(Cache(messages: [old, draft]), "cache2.json")
+        let reopened = AppStore()
+        XCTAssertEqual(reopened.messages[old.key]?.subject, "Eve & Day")
+        XCTAssertEqual(reopened.messages[old.key]?.snippet, "Hours & closures")
+        XCTAssertEqual(reopened.messages[draft.key]?.subject, "Eve &amp; Day", "your own draft stays as you typed it")
     }
 
     /// A plan (or a declined one) survives quitting and reopening, so it isn't planned again; half-finished ones don't.

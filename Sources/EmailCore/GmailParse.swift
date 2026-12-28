@@ -52,7 +52,7 @@ public func parseMessage(_ j: [String: Any], account: String) -> Message? {
     let ms = Double(j["internalDate"] as? String ?? "") ?? 0
     var msg = Message(id: id, threadId: threadId, account: account,
                    from: headers["from"] ?? "", to: headers["to"] ?? "", cc: headers["cc"] ?? "",
-                   subject: headers["subject"] ?? "(no subject)", snippet: decodeEntities(j["snippet"] as? String ?? ""),
+                   subject: headers["subject"].map(oneLine) ?? "(no subject)", snippet: previewText(j["snippet"] as? String ?? ""),
                    date: Date(timeIntervalSince1970: ms / 1000), labelIds: j["labelIds"] as? [String] ?? [],
                    messageIdHeader: headers["message-id"] ?? "", references: headers["references"] ?? "",
                    listUnsubscribe: headers["list-unsubscribe"] ?? "",
