@@ -56,14 +56,15 @@ func editDistance(_ a: String, _ b: String) -> Int {
     return a.isEmpty ? b.count : row[b.count]
 }
 
+private let realBrandDomains = Set(brandDomains.values.flatMap { $0 })   // once, not per link in an email
+
 /// A domain that imitates a well-known brand's real domain, e.g. paypa1.com or paypal-secure-login.com.
 public func lookalikeBrand(_ domain: String) -> String? {
     let d = registrableDomain(domain)
-    let allReal = Set(brandDomains.values.flatMap { $0 })
-    guard !allReal.contains(d) else { return nil }
+    guard !realBrandDomains.contains(d) else { return nil }
     if domain.contains("xn--") { return "a disguised international domain" }
     let name = String(d.split(separator: ".").first ?? "")
-    for real in allReal {
+    for real in realBrandDomains {
         let realName = String(real.split(separator: ".").first ?? "")
         guard realName.count >= 4 else { continue }
         if deconfuse(name) == realName || (name.count >= 5 && editDistance(name, realName) == 1) { return real }

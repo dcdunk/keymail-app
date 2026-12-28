@@ -113,8 +113,8 @@ extension AppStore {
             case .failed: break
             }
         }
-        sources += calendar.sources
-        events += calendar.events(from: from, to: to).map(calendar.calEvent)
+        let mac = await calendar.load(from: from, to: to)
+        sources += mac.0; events += mac.1
         let direct = Set(sources.filter { $0.id.hasPrefix("google:") }.map { String($0.id.dropFirst(7)).lowercased() })
         let (kept, keptEvents) = dropMirroredCalendars(sources, events, direct: direct)
         return (kept, dedupeEvents(keptEvents))

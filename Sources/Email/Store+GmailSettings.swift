@@ -260,10 +260,22 @@ extension AppStore {
             // Pull the whole thread, including older messages that already left the inbox.
             if !isGmail(c.account) { await loadInlineImages(c.messages); return }
             if let msgs = try? await gmail(c.account).thread(c.threadId) {
-                for m in msgs { messages[m.key] = m }
+                keep(msgs)
                 await loadInlineImages(msgs)
             }
         }
+    }
+
+    /// Files emails from the server in one change, and none at all when they're already here: every change to `messages`
+    /// rebuilds the lists and redraws the window.
+    func keep(_ msgs: [Message]) {
+        let new = msgs.filter { messages[$0.key] != $0 }
+        if !new.isEmpty { messages.merge(new.map { ($0.key, $0) }) { $1 } }
+    }
+
+    /// The same for read, star and folder changes: iCloud and Yahoo list every inbox email's flags on every check.
+    func setLabels(_ labels: [String], on m: Message) {
+        if Set(labels) != Set(m.labelIds) { messages[m.key]?.labelIds = labels }
     }
 
     func move(_ delta: Int) {

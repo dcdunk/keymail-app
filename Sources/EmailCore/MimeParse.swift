@@ -65,12 +65,14 @@ func decodeCharset(_ d: Data, _ charset: String?) -> String {
     return String(data: d, encoding: .utf8) ?? String(data: d, encoding: .windowsCP1252) ?? String(data: d, encoding: .isoLatin1) ?? ""
 }
 
+private let encodedWord = try! NSRegularExpression(pattern: "=\\?([^?]+)\\?([bBqQ])\\?([^?]*)\\?=")   // once: building it per call froze the app
+
 /// RFC 2047 `=?UTF-8?B?...?=` / `=?iso-8859-1?Q?...?=`. Whitespace between encoded words is dropped.
 public func decodeEncodedWords(_ s: String) -> String {
+    guard s.contains("=?") else { return s }
     let joined = s.replacingOccurrences(of: "\\?=\\s+=\\?", with: "?==?", options: .regularExpression)
-    guard let re = try? NSRegularExpression(pattern: "=\\?([^?]+)\\?([bBqQ])\\?([^?]*)\\?=") else { return s }
     var out = joined
-    for m in re.matches(in: joined, range: NSRange(joined.startIndex..., in: joined)).reversed() {
+    for m in encodedWord.matches(in: joined, range: NSRange(joined.startIndex..., in: joined)).reversed() {
         let ns = joined as NSString
         let cs = ns.substring(with: m.range(at: 1)), enc = ns.substring(with: m.range(at: 2)).uppercased(), text = ns.substring(with: m.range(at: 3))
         let data: Data? = enc == "B" ? Data(base64Encoded: text, options: .ignoreUnknownCharacters)
