@@ -27,17 +27,23 @@ final class CalendarService: ObservableObject {
         return store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
     }
 
-    /// Every Mac calendar, as the calendar screen lists them.
-    var sources: [CalSource] {
-        guard authorized else { return [] }
-        return store.calendars(for: .event).map {
-            CalSource(id: "mac:" + $0.calendarIdentifier, title: $0.title, group: $0.source.title,
-                      colorHex: hex($0.cgColor), writable: $0.allowsContentModifications)
-        }
+    /// Every Mac calendar and its events between two dates, as the calendar screen lists them. EventKit answers
+    /// synchronously, so it's asked in the background: opening an invite would otherwise hold up the whole app.
+    func load(from start: Date, to end: Date) async -> ([CalSource], [CalEvent]) {
+        guard authorized else { return ([], []) }
+        let store = store
+        return await Task.detached(priority: .userInitiated) {
+            let sources = store.calendars(for: .event).map {
+                CalSource(id: "mac:" + $0.calendarIdentifier, title: $0.title, group: $0.source.title,
+                          colorHex: Self.hex($0.cgColor), writable: $0.allowsContentModifications)
+            }
+            let found = store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
+            return (sources, found.map(Self.calEvent))
+        }.value
     }
 
     /// One Mac event in the calendar screen's terms. Repeating events share an identifier, so the start time is part of the id.
-    func calEvent(_ e: EKEvent) -> CalEvent {
+    nonisolated static func calEvent(_ e: EKEvent) -> CalEvent {
         var c = CalEvent(id: "mac:\(e.eventIdentifier ?? "")|\(Int(e.startDate.timeIntervalSince1970))",
                          calendarId: "mac:" + e.calendar.calendarIdentifier, title: e.title ?? "Busy", start: e.startDate, end: e.endDate)
         c.allDay = e.isAllDay
@@ -71,7 +77,7 @@ final class CalendarService: ObservableObject {
         try store.save(e, span: .thisEvent)
     }
 
-    private func hex(_ c: CGColor) -> String {
+    nonisolated private static func hex(_ c: CGColor) -> String {
         let n = NSColor(cgColor: c)?.usingColorSpace(.sRGB) ?? .systemBlue
         return String(format: "#%02X%02X%02X", Int(n.redComponent * 255), Int(n.greenComponent * 255), Int(n.blueComponent * 255))
     }

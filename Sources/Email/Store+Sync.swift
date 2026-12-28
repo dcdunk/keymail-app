@@ -168,7 +168,7 @@ extension AppStore {
             var labels = m.labelIds.filter { !["UNREAD", "STARRED"].contains($0) }
             if !flags.contains("\\Seen") { labels.append("UNREAD") }
             if flags.contains("\\Flagged") { labels.append("STARRED") }
-            messages[m.key]?.labelIds = labels
+            setLabels(labels, on: m)
         }
         for m in result.new { messages[m.key] = m }
     }

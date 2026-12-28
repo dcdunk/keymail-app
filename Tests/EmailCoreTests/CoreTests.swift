@@ -9,6 +9,16 @@ final class CoreTests: XCTestCase {
                 date: Date(timeIntervalSince1970: date), labelIds: labels, messageIdHeader: "<\(id)@x>")
     }
 
+    /// Headers are remembered after the first read; the second answer must match, and similar headers must not mix.
+    func testRereadingAddressesGivesTheSameAnswer() {
+        let encoded = "=?UTF-8?B?7Zmp7J246rWt?= <b@y.com>", plain = "Ann <ann@x.com>, bob@y.com"
+        XCTAssertEqual(parseAddresses(encoded).first?.name, "황인국")
+        for h in [encoded, plain, "", "Ann <ann@X.com>, bob@y.com"] { XCTAssertEqual(parseAddresses(h), parseAddresses(h)) }
+        XCTAssertEqual(parseAddresses(plain).map(\.email), ["ann@x.com", "bob@y.com"])
+        XCTAssertEqual(parseAddresses("Ann <ann@X.com>, bob@y.com").first?.email, "ann@X.com")
+        XCTAssertEqual(decodeEncodedWords("Is 2+2=? yes"), "Is 2+2=? yes", "an ordinary =? is left alone")
+    }
+
     func testParseAddresses() {
         // Issue #10: an encoded name in quotes, the way it arrives from Gmail, shows as the real name.
         XCTAssertEqual(parseAddresses("\"=?UTF-8?B?7Zmp7J246rWt?=\" <ikhwang@x.com>, =?UTF-8?B?7Zmp7J246rWt?= <b@y.com>").map(\.name),

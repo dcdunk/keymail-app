@@ -196,8 +196,26 @@ public struct Address: Hashable {
     }
 }
 
+/// Lists and side panels ask for the same headers on every redraw, for the whole mailbox. Each header is read once;
+/// keyed by its text, so a changed header can't get an old answer.
+private final class ParsedHeader { let list: [Address]; init(_ list: [Address]) { self.list = list } }
+private let parsedHeaders: NSCache<NSString, ParsedHeader> = {
+    let c = NSCache<NSString, ParsedHeader>()
+    c.countLimit = 50_000
+    return c
+}()
+
 /// Parses a header like `"Chen, Maya" <maya@x.com>, bob@y.com`.
 public func parseAddresses(_ header: String) -> [Address] {
+    if header.isEmpty { return [] }
+    let key = header as NSString
+    if let hit = parsedHeaders.object(forKey: key) { return hit.list }
+    let list = readAddresses(header)
+    parsedHeaders.setObject(ParsedHeader(list), forKey: key)
+    return list
+}
+
+private func readAddresses(_ header: String) -> [Address] {
     var parts: [String] = [], cur = "", inQuote = false, inAngle = false
     for ch in header {
         if ch == "\"" { inQuote.toggle() }
