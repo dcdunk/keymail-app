@@ -6,7 +6,8 @@
 3. ⌘K opens the command palette with the cursor already in its text box (type immediately, no click).
 
 These are guarded by `Tests/EmailTests/CoreFlowsTests.swift`.
-- Run `./build.sh` (it runs every test first) before saying a change is done, and never push with a failing test.
+- Tests never put a window on screen (the user is working): lay it out with `layoutSubtreeIfNeeded()`, as in ResponsivenessTests.
+- Run `./build.sh` (it runs every test first, unless they already passed on exactly this code: `scripts/test.sh`) before saying a change is done, and never push with a failing test.
   The `.githooks/pre-push` hook blocks pushes when tests fail (enable once per clone: `git config core.hooksPath .githooks`).
 - Adding a keyboard command, palette command or row action? Add it to CoreFlowsTests in the same change.
 - Changing send, sync or parsing code? Add or update a test that shows mail still sends and arrives.

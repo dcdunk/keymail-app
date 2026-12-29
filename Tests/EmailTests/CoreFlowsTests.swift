@@ -323,14 +323,14 @@ final class CoreFlowsTests: XCTestCase {
     /// ⌘K must put the cursor in the palette's text box: typing right away has to land there, no click needed.
     func testCommandKPutsCursorInPaletteBox() {
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        win.isReleasedWhenClosed = false
         win.contentView = NSHostingView(rootView: PaletteHost().environmentObject(store)) // palette pops in over a live window, like MainView
-        win.alphaValue = 0   // a real window, but nothing pops up on screen
-        win.makeKeyAndOrderFront(nil)
+        win.contentView!.layoutSubtreeIfNeeded()   // laid out but never put on screen
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         press("k", code: 40, .command); XCTAssertTrue(store.paletteOpen)
         RunLoop.main.run(until: Date().addingTimeInterval(0.4))
         XCTAssertTrue(win.firstResponder is NSTextView, "⌘K palette text box has the keyboard focus")
-        win.orderOut(nil); resetUI()
+        win.close(); resetUI()
     }
 
     func testPaletteRunsWhatYouPick() {
@@ -370,10 +370,10 @@ final class CoreFlowsTests: XCTestCase {
         var body = "Hi Bob see the plan"
         let fmt = BodyFormatter()
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        win.isReleasedWhenClosed = false
         win.contentView = NSHostingView(rootView: ComposeBody(text: Binding(get: { body }, set: { body = $0 }), fmt: fmt).frame(width: 560, height: 300))
-        win.alphaValue = 0   // a real window, but nothing pops up on screen
-        win.makeKeyAndOrderFront(nil)
-        defer { win.orderOut(nil); resetUI() }
+        win.contentView!.layoutSubtreeIfNeeded()   // laid out but never put on screen
+        defer { win.close(); resetUI() }
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         let tv = try! XCTUnwrap(fmt.textView)
         XCTAssertEqual(tv.string, "Hi Bob see the plan")
@@ -415,10 +415,10 @@ final class CoreFlowsTests: XCTestCase {
         var body = "milk\neggs"
         let fmt = BodyFormatter()
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        win.isReleasedWhenClosed = false
         win.contentView = NSHostingView(rootView: ComposeBody(text: Binding(get: { body }, set: { body = $0 }), fmt: fmt).frame(width: 560, height: 300))
-        win.alphaValue = 0   // a real window, but nothing pops up on screen
-        win.makeKeyAndOrderFront(nil)
-        defer { win.orderOut(nil); resetUI() }
+        win.contentView!.layoutSubtreeIfNeeded()   // laid out but never put on screen
+        defer { win.close(); resetUI() }
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         let tv = try! XCTUnwrap(fmt.textView)
         win.makeFirstResponder(tv)
