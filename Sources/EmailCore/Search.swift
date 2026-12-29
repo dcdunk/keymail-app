@@ -73,7 +73,7 @@ public func graphSearchText(_ q: SearchQuery) -> String {
 /// Local search for providers without server search (iCloud's cached mail).
 /// `hay` is the message's lowercased subject + sender + text when the caller has it cached (see AppStore.searchHay);
 /// building it means converting HTML to text, which is the slow part when searching hundreds of emails per keystroke.
-public func matchesSearch(_ m: Message, _ q: SearchQuery, calendar: Calendar = .current, hay cached: String? = nil) -> Bool {
+public func matchesSearch(_ m: Message, _ q: SearchQuery, calendar: Calendar = .current, hay cached: @autoclosure () -> String? = nil) -> Bool {
     func has(_ hay: String, _ needle: String) -> Bool {
         let n = needle.lowercased().trimmingCharacters(in: .whitespaces)
         return n.isEmpty || hay.lowercased().contains(n)
@@ -85,13 +85,41 @@ public func matchesSearch(_ m: Message, _ q: SearchQuery, calendar: Calendar = .
     if q.unreadOnly, !m.labelIds.contains("UNREAD") { return false }
     let words = q.words.lowercased().split(separator: " ")
     guard !words.isEmpty else { return true }
-    let hay = cached ?? searchHay(m)
+    let hay = cached() ?? searchHay(m)
     return words.allSatisfy { hay.contains($0) }
 }
 
 /// What word search looks through: subject, sender and the email's text, lowercased.
 public func searchHay(_ m: Message) -> String {
     (m.subject + " " + m.from + " " + m.plainText).lowercased()
+}
+
+/// Each email's searchable text, worked out once and shared by type-ahead and full searches. Safe to use off the main
+/// thread, which is where it belongs: reading a whole mailbox for the first time takes seconds.
+public final class SearchTexts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cache: [String: (from: Message, hay: String)] = [:]
+    public init() {}
+
+    /// The text if it's already worked out and the email hasn't changed since.
+    public func ready(_ m: Message) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        guard let c = cache[m.key], c.from.subject == m.subject, c.from.from == m.from, c.from.html == m.html,
+              c.from.text == m.text, c.from.snippet == m.snippet else { return nil }
+        return c.hay
+    }
+    public func hay(_ m: Message) -> String {
+        if let h = ready(m) { return h }
+        let h = searchHay(m)   // outside the lock, so the main thread never waits for it
+        lock.lock(); defer { lock.unlock() }
+        cache[m.key] = (m, h)
+        return h
+    }
+    /// Forgets emails that are no longer on this Mac.
+    public func keep(_ keys: Set<String>) {
+        lock.lock(); defer { lock.unlock() }
+        if cache.count > keys.count { cache = cache.filter { keys.contains($0.key) } }
+    }
 }
 
 // MARK: Search suggestions (type-ahead tokens)

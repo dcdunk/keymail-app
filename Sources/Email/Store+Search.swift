@@ -72,8 +72,11 @@ extension AppStore {
         let localDone = isDone ? doneHere() : []
         // Empty right away, not the previous list: E on what looked like Starred archived an inbox email you never saw.
         // A search shows the matching mail already on this Mac at once; the server's results join as they arrive.
-        let localHits = local.map { q in Set(allConversations.filter { c in
-            (state.activeAccount == nil || c.account == state.activeAccount) && c.messages.contains { matchesSearch($0, q) } }.map(\.id)) } ?? []
+        // Whatever a blink allows now; a mailbox too big for that is finished in the background, since reading thousands
+        // of emails for the first time takes seconds.
+        let mine = local == nil ? [] : allConversations.filter { state.activeAccount == nil || $0.account == state.activeAccount }
+        let quick = local.map { quickHits(mine, $0) }
+        var localHits = quick?.ids ?? []
         // Sent, Trash and the other folders show what's already on this Mac at once; the server only adds to it.
         let label = ["in:sent": "SENT", "is:starred": "STARRED", "in:trash": "TRASH", "in:spam": "SPAM", "in:drafts": "DRAFT"][q]
         let accounts = state.accounts.filter { state.activeAccount == nil || state.activeAccount == $0 }
@@ -81,6 +84,13 @@ extension AppStore {
         for a in accounts { found[a] = cachedHits(label, account: a).union(before.filter { $0.hasPrefix(a + "|") }) }
         func show() { searchResults = found.values.reduce(localHits) { $0.union($1) }.union(isDone ? doneHere() : localDone) }
         show()
+        localSearch?.cancel()
+        let rest = local.flatMap { q in quick?.finished == true ? nil : Task {
+            let hits = await Self.search(mine, q, searchTexts)
+            guard searchRun == run, folder == title else { return }   // left this search meanwhile
+            localHits.formUnion(hits.map(\.id)); show()
+        } }
+        localSearch = rest
         Task {
             busy = "Searching…"
             // Every account at once, each one's results shown as soon as it answers (one slow account used to hold up all).
@@ -96,8 +106,40 @@ extension AppStore {
                     show()
                 }
             }
+            await rest?.value
             if searchRun == run { busy = nil }
         }
+    }
+
+    /// Matches found within 30 ms, newest first, and whether that covered everything.
+    func quickHits(_ list: [Conversation], _ q: SearchQuery) -> (ids: Set<String>, finished: Bool) {
+        let end = Date().addingTimeInterval(0.03)
+        var ids: Set<String> = [], finished = true
+        for c in list {
+            guard Date() < end else { return (ids, false) }
+            // One huge email could take longer than the whole allowance, so those wait for the background pass.
+            if !q.words.isEmpty, c.messages.contains(where: { ($0.html?.utf8.count ?? 0) > 20_000 && searchTexts.ready($0) == nil }) { finished = false; continue }
+            if c.messages.contains(where: { matchesSearch($0, q, hay: searchTexts.hay($0)) }) { ids.insert(c.id) }
+        }
+        return (ids, finished)
+    }
+
+    /// The first `limit` conversations that match. `nonisolated async`, so it runs off the main thread; stops when cancelled.
+    nonisolated static func search(_ list: [Conversation], _ q: SearchQuery, _ texts: SearchTexts, limit: Int = .max) async -> [Conversation] {
+        var found: [Conversation] = []
+        for c in list {
+            if Task.isCancelled { break }
+            if c.messages.contains(where: { matchesSearch($0, q, hay: texts.hay($0)) }) {
+                found.append(c); if found.count == limit { break }
+            }
+        }
+        return found
+    }
+
+    /// Type-ahead suggestions, off the main thread for the same reason.
+    nonisolated static func suggestions(_ text: String, _ q: SearchQuery, _ messages: [String: Message], me: Set<String>, _ texts: SearchTexts) async -> [SearchSuggestion] {
+        texts.keep(Set(messages.keys))
+        return searchSuggestions(text, current: q, messages: Array(messages.values), me: me)
     }
 
     /// The same search again with another page of results from each account's server.

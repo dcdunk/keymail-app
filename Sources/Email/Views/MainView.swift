@@ -80,6 +80,30 @@ struct Header: View {
     @Environment(\.layout) private var layout
     @State private var rightEdge: CGFloat = 0   // this bar's right end in the window; padding doesn't move it
     @FocusState private var searchFocused: Bool
+    private var tabs: some View {
+        let members = store.tabMembers
+        return HStack(spacing: 6) {
+        ForEach(store.shownTabs, id: \.self) { name in
+            let on = name == store.tabName
+            Button { store.goTab(name) } label: {
+                HStack(spacing: 7) {
+                    Text(name).font(.scaled(size: 15, weight: on ? .semibold : .regular))
+                        .foregroundStyle(on ? Color.primary : Color.secondary)
+                    let n = store.count(name, in: members)
+                    if !n.isEmpty { Text(n).font(.scaled(size: 13)).foregroundStyle(.secondary) }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .modifier(SelectedGlass(on: on))
+                .contentShape(Capsule())
+            }.buttonStyle(.plain)
+        }
+        Button { store.splitSettingsOpen = true } label: { Image(systemName: "rectangle.split.3x1").frame(width: 34, height: 34).contentShape(Circle()) }
+            .buttonStyle(.plain).foregroundStyle(.secondary).glass(Circle(), interactive: true)
+            .padding(.leading, 6).help("Edit split inboxes")
+        }
+        .coachAnchor("tabs")
+    }
+
     var body: some View {
         HStack(spacing: 6) {
             if !store.foldersPinned {   // pinned in Settings: the folders are always there, so no button
@@ -97,32 +121,13 @@ struct Header: View {
                 .padding(.horizontal, 16).padding(.vertical, 8)
                 .glass(Capsule())
             } else {
-                let members = store.tabMembers
-                // Narrow windows: tabs scroll sideways instead of squeezing the buttons on the right.
-                ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                ForEach(store.shownTabs, id: \.self) { name in
-                    let on = name == store.tabName
-                    Button { store.goTab(name) } label: {
-                        HStack(spacing: 7) {
-                            Text(name).font(.scaled(size: 15, weight: on ? .semibold : .regular))
-                                .foregroundStyle(on ? Color.primary : Color.secondary)
-                            let n = store.count(name, in: members)
-                            if !n.isEmpty { Text(n).font(.scaled(size: 13)).foregroundStyle(.secondary) }
-                        }
-                        .padding(.horizontal, 16).padding(.vertical, 8)
-                        .modifier(SelectedGlass(on: on))
-                        .contentShape(Capsule())
-                    }.buttonStyle(.plain)
+                // Tabs that don't fit scroll sideways. They used to widen the bar past the window on wide windows, which
+                // moved the open email, which moved this bar's buttons, about 50 times over for every change of width.
+                ViewThatFits(in: .horizontal) {
+                    tabs
+                    ScrollView(.horizontal, showsIndicators: false) { tabs }
                 }
-                Button { store.splitSettingsOpen = true } label: { Image(systemName: "rectangle.split.3x1").frame(width: 34, height: 34).contentShape(Circle()) }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).glass(Circle(), interactive: true)
-                    .padding(.leading, 6).help("Edit split inboxes")
-                }
-                .coachAnchor("tabs")
-                }
-                .scrollDisabled(!layout.compact)
-                .fixedSize(horizontal: !layout.compact, vertical: false)
+                .layoutPriority(1)   // all the room the buttons don't need; the Spacer gets what's left
             }
             // Compose and Fetch mail sit with the inbox controls on the left; app-wide buttons stay on the right.
             if store.showsTopBarButton("Compose") {

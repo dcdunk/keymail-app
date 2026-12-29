@@ -361,11 +361,10 @@ extension AppStore {
 
     /// Invite UID → conversation id, rebuilt only when the mail changes (events ask for it on every redraw).
     var inviteIndex: [String: String] {
-        let stamp = messages.count
-        if let c = inviteIndexCache, c.stamp == stamp { return c.map }
+        if let c = inviteIndexCache { return c }
         var map: [String: String] = [:]
         for c in allConversations { for m in c.messages where m.calendar != nil { if let u = m.calendar.flatMap(parseInvite)?.uid { map[u] = c.id } } }
-        inviteIndexCache = (stamp, map)
+        inviteIndexCache = map
         return map
     }
 

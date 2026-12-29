@@ -253,7 +253,7 @@ extension AppStore {
         // Keep the address it was written from (an alias), not just the account.
         let fromAddr = parseAddresses(m.from).first?.email ?? ""
         var d = Draft(from: me.contains(fromAddr.lowercased()) ? fromAddr : m.account, account: m.account)
-        d.to = m.to; d.cc = m.cc; d.subject = m.subject; d.body = m.plainText
+        d.to = m.to; d.cc = m.cc; d.bcc = m.bcc ?? ""; d.subject = m.subject; d.body = draftBody(m)
         d.threadId = c.messages.count > 1 ? m.threadId : nil
         d.messageId = m.messageIdHeader.isEmpty ? nil : m.messageIdHeader
         d.references = m.references
@@ -268,7 +268,11 @@ extension AppStore {
         model.busy = true
         Task {
             defer { model.busy = false }
-            if isGmail(m.account) { model.draft.draftId = (try? await gmail(m.account).draftIds())?[m.id] }
+            if isGmail(m.account) {
+                model.draft.draftId = (try? await gmail(m.account).draftIds())?[m.id]
+                // Drafts downloaded before Keymail kept Bcc: ask Gmail once more, or those people would be dropped.
+                if m.bcc == nil, model.draft.bcc.isEmpty, let b = await gmail(m.account).fetch([m.id]).messages.first?.bcc { model.draft.bcc = b }
+            }
             // Its attachments come back too: saving the reopened draft used to drop them.
             for a in files {
                 do {

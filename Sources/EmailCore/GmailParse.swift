@@ -58,6 +58,7 @@ public func parseMessage(_ j: [String: Any], account: String) -> Message? {
                    listUnsubscribe: headers["list-unsubscribe"] ?? "",
                    listUnsubscribePost: headers["list-unsubscribe-post"] != nil, html: html, text: text, attachments: files)
     msg.replyTo = headers["reply-to"]
+    msg.bcc = headers["bcc"]
     msg.calendar = calendar
     msg.authFailed = authenticationFailed(providerAuthResults(authResults, server: "mx.google.com"))
     return msg

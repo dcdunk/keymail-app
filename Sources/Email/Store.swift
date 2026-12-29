@@ -42,6 +42,7 @@ struct SavedState: Codable {
     var snippets: [Snippet] = [Snippet(name: "Thanks", body: "Thanks {first_name}, appreciate it!")]
     var snoozes: [Snooze] = []
     var scheduled: [ScheduledSend] = []
+    var unsent: [UnsentEmail] = []             // failed or taken-back sends waiting for the open draft to close
     var followUps: [FollowUp] = []
     var bumped: [String: Date] = [:]
     var historyIds: [String: String] = [:]
@@ -84,7 +85,7 @@ struct SavedState: Codable {
         func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { ((try? c.decodeIfPresent(T.self, forKey: k)) ?? nil) ?? def }
         let base = SavedState()
         accounts = v(.accounts, base.accounts); splits = v(.splits, base.splits); snippets = v(.snippets, base.snippets)
-        snoozes = v(.snoozes, base.snoozes); scheduled = v(.scheduled, base.scheduled); followUps = v(.followUps, base.followUps)
+        snoozes = v(.snoozes, base.snoozes); scheduled = v(.scheduled, base.scheduled); unsent = v(.unsent, base.unsent); followUps = v(.followUps, base.followUps)
         bumped = v(.bumped, base.bumped); historyIds = v(.historyIds, base.historyIds); importance = v(.importance, base.importance)
         activeAccount = v(.activeAccount, base.activeAccount)
         appearance = v(.appearance, base.appearance)
@@ -139,6 +140,9 @@ extension SavedState {
         snoozes.removeAll { $0.account == a }
         followUps.removeAll { $0.account == a }
         scheduled.removeAll { mine($0.draft.from) }
+        unsent.removeAll { mine($0.draft.from) }
+        for k in readyDrafts.keys where ours(k) { readyDrafts[k] = nil }
+        packageAIRead = packageAIRead.filter { !ours($0) }
         for k in signatures.keys where mine(k) { signatures[k] = nil }
         for k in bumped.keys where ours(k) { bumped[k] = nil }
         for k in importance.keys where ours(k) { importance[k] = nil }
@@ -148,7 +152,15 @@ extension SavedState {
     }
 }
 
-struct Cache: Codable { var messages: [Message] = []; var labelNames: [String: String] = [:] }
+struct Cache: Codable {
+    var messages: [Message] = []; var labelNames: [String: String] = [:]
+    /// Gmail's "read up to here" bookmarks, in the same file as the emails they cover. Saved apart, a bookmark could
+    /// reach the disk before its emails, and Gmail would never send those again.
+    var historyIds: [String: String]?
+}
+
+/// An email that didn't go out while you were writing another one.
+struct UnsentEmail: Codable, Hashable { var draft: Draft; var remindDays: Int?; var error: String? }
 
 final class ComposeModel: ObservableObject, Identifiable {
     let id = UUID()
@@ -177,7 +189,7 @@ final class AppStore: ObservableObject {
     @Published var state: SavedState = Disk.load("state.json", as: SavedState.self) ?? SavedState() {
         didSet { invalidate(); scheduleStateSave() }
     }
-    @Published var messages: [String: Message] = [:] { didSet { invalidate() } }
+    @Published var messages: [String: Message] = [:] { didSet { invalidate(); inviteIndexCache = nil } }
     @Published var labelNames: [String: String] = [:] { didSet { invalidate() } }
 
     // Speed: threads and split tabs are computed once per change, not on every redraw.
@@ -323,15 +335,8 @@ final class AppStore: ObservableObject {
     var agentSocket: Int32?
     /// Set by the focused To/Cc/Bcc row: removes its last address on Backspace when nothing is typed. Returns true if it did.
     var chipBackspace: (() -> Bool)?
-    /// Each email's searchable text (subject + sender + text, lowercased), built once instead of on every keystroke.
-    private var hayCache: [String: String] = [:]
-    func searchHay(_ m: Message) -> String {
-        let k = m.key + "|" + m.id
-        if let h = hayCache[k] { return h }
-        let h = EmailCore.searchHay(m)
-        hayCache[k] = h
-        return h
-    }
+    let searchTexts = SearchTexts()
+    var localSearch: Task<Void, Never>?   // the part of a search that reads this Mac's mail in the background
     let calendar = CalendarService()
     // Calendar screen (g c). Its view, week start, default calendar and hidden calendars live in UserDefaults.
     @Published var calendarOpen = false { didSet { noteScreenForFreezes() } }
@@ -365,7 +370,7 @@ final class AppStore: ObservableObject {
     @Published var calEditing: String?               // the event whose card is in edit mode (E or the pencil)
     var calLoadID = 0                                // newest calendar load; older ones finishing late are dropped
     var calTriedLoad = false                         // the context panel loaded the calendar once already
-    var inviteIndexCache: (stamp: Int, map: [String: String])?             // conversation waiting for you to click a time on the calendar
+    var inviteIndexCache: [String: String]?             // conversation waiting for you to click a time on the calendar
     @Published var calNeedsAccess: Set<String> = []  // accounts whose calendar is waiting for your OK
     @Published var inviteAnswers: [String: RSVP] = [:]   // invite UID → your answer, once known or given
     @Published var inviteSending: String?                // invite UID while an answer is on its way
@@ -377,7 +382,7 @@ final class AppStore: ObservableObject {
     @Published var paletteOpen = false { didSet { if !paletteOpen && oldValue { refreshHover(after: 0.1) } } }
     @Published var paletteText = ""
     @Published var paletteIndex = 0
-    @Published var searchOpen = false
+    @Published var searchOpen = false { didSet { noteScreenForFreezes() } }
     @Published var searchText = ""
     @Published var searchResults: Set<String>?   // conversation ids
     /// Right edge of the open email's cards, in the window ("main" space); the top bar's buttons end there too. nil: no email open.
@@ -389,7 +394,7 @@ final class AppStore: ObservableObject {
     var searchRun = 0                            // each search's number, so a slower earlier one can't overwrite it
     static let searchPage = 50
     @Published var composing: ComposeModel? { didSet {
-        if composing == nil && oldValue != nil { refreshHover(after: 0.25) }
+        if composing == nil && oldValue != nil { refreshHover(after: 0.25); openNextUnsent() }
         ComposeWindow.shared.update(self)
     } }
     @Published var editingSnippet: Snippet?
@@ -417,6 +422,8 @@ final class AppStore: ObservableObject {
         let cache = Disk.load("cache2.json", as: Cache.self) ?? { state.historyIds = [:]; return Cache() }()
         messages = Dictionary(cache.messages.map { ($0.key, $0.withReadableSubjectAndPreview()) }, uniquingKeysWith: { $1 })
         labelNames = cache.labelNames
+        // Only bookmarks in both files: one cleared from the settings (signing in again) asks for a full sync.
+        if let saved = cache.historyIds { state.historyIds = saved.filter { state.historyIds[$0.key] != nil } }
         // Here, not in start(): that runs after the first layout, and a freeze can begin during it.
         if !AppFlavor.isTesting { FreezeRecorder.shared.start { [weak self] in self?.freezeSnapshot ?? "" } }
     }
@@ -476,6 +483,7 @@ final class AppStore: ObservableObject {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             MainActor.assumeIsolated { self?.handleKey(e) == true ? nil : e }
         }
+        openNextUnsent()
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in Task { @MainActor in await self?.tick(scheduled: true) } }
         Task { await tick() }
     }
@@ -486,7 +494,7 @@ final class AppStore: ObservableObject {
         guard cacheDirty else { return }
         pruneCache()
         cacheDirty = false
-        let messages = messages, labelNames = labelNames, previous = cacheWrite
+        let messages = messages, labelNames = labelNames, historyIds = state.historyIds, previous = cacheWrite
         // One write at a time, in order, so an older snapshot can never land on top of a newer one.
         cacheWrite = Task.detached(priority: .utility) { [weak self] in
             await previous?.value
@@ -499,7 +507,7 @@ final class AppStore: ObservableObject {
                 defer { self.lastSavedFingerprint = fingerprint }
                 return self.lastSavedFingerprint != fingerprint
             }
-            if changed { Disk.save(Cache(messages: Array(messages.values), labelNames: labelNames), "cache2.json") }
+            if changed { Disk.save(Cache(messages: Array(messages.values), labelNames: labelNames, historyIds: historyIds), "cache2.json") }
         }
     }
 

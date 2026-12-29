@@ -135,7 +135,7 @@ struct ThreadView: View {
           .frame(maxWidth: Self.cardWidth + 2 * (layout.compact ? 16 : 40))
           // The cards' right edge (this block's minus its side padding), so the top bar's buttons can end there too.
           .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("main")).maxX - (layout.compact ? 16 : 40) } action: { x in
-              if store.threadRightEdge != x { store.threadRightEdge = x }
+              if abs((store.threadRightEdge ?? -1) - x) > 0.5 { store.threadRightEdge = x }
           }
           .frame(maxWidth: .infinity)
             ScrollView {

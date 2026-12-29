@@ -376,8 +376,7 @@ struct ICloud {
     /// Saves a draft in iCloud's Drafts folder, replacing the previous save with the same Message-ID.
     func saveDraft(_ d: Draft) async throws {
         guard let mid = d.messageId else { return }
-        var visible = d; visible.bcc = ""
-        let raw = Data(buildRaw(visible).utf8)
+        let raw = Data(buildRaw(d).utf8)   // with its Bcc: only you can see your Drafts folder. send() strips it.
         try await session { c in
             let drafts = try await folder(c, "\\Drafts", fallback: "Drafts")
             try await deleteByMessageId(c, folder: drafts, mid)
