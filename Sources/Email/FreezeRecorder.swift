@@ -13,6 +13,9 @@ final class FreezeRecorder: @unchecked Sendable {
     static let shared = FreezeRecorder(log: Disk.dir.appendingPathComponent("freezes.log"))
 
     let log: URL
+    /// Which code the main thread was in during the latest freeze: function names only, no mail.
+    /// shortcut: only the latest freeze is kept, name the file by date if older ones are ever needed.
+    var stack: URL { log.deletingPathExtension().appendingPathExtension("stack.txt") }
     private let threshold: TimeInterval, interval: TimeInterval
     private let lock = NSLock()
     private var screen = ""
@@ -48,12 +51,24 @@ final class FreezeRecorder: @unchecked Sendable {
             if answered.wait(timeout: sent + threshold) == .timedOut {
                 lock.lock(); let on = screen; lock.unlock()
                 write("\(Date().ISO8601Format()) v\(version) FREEZE started | \(on)")
+                let sampler = sampleStack()
                 answered.wait()
                 let seconds = Double(DispatchTime.now().uptimeNanoseconds - sent.uptimeNanoseconds) / 1e9
                 write("\(Date().ISO8601Format()) v\(version) FREEZE ended after \(String(format: "%.1f", seconds))s")
+                sampler?.waitUntilExit()
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stack.path)
             }
             Thread.sleep(forTimeInterval: interval)
         }
+    }
+
+    /// macOS's own `sample`, on this app, while the main thread is still stuck. Works in the signed release build too.
+    private func sampleStack() -> Process? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+        p.arguments = ["\(getpid())", "2", "10", "-mayDie", "-file", stack.path]
+        p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+        return (try? p.run()) == nil ? nil : p
     }
 
     private func write(_ line: String) {
@@ -99,6 +114,6 @@ extension AppStore {
     func showFreezeLog() {
         let log = FreezeRecorder.shared.log
         guard FileManager.default.fileExists(atPath: log.path) else { banner = "No freezes recorded on this Mac."; return }
-        if !AppFlavor.isTesting { NSWorkspace.shared.activateFileViewerSelecting([log]) }
+        if !AppFlavor.isTesting { NSWorkspace.shared.activateFileViewerSelecting([log, FreezeRecorder.shared.stack].filter { FileManager.default.fileExists(atPath: $0.path) }) }
     }
 }

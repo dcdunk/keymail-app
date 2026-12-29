@@ -46,8 +46,7 @@ final class ResponsivenessTests: XCTestCase {
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1500, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
         win.isReleasedWhenClosed = false
         win.contentView = NSHostingView(rootView: RootView().environmentObject(store).environmentObject(store.calendar))
-        win.alphaValue = 0   // a real window, but nothing pops up on screen
-        win.orderFrontRegardless()
+        win.contentView!.layoutSubtreeIfNeeded()   // laid out but never put on screen: even an invisible window slowed the whole Mac
         defer { win.close() }
         pump(1)
         func stuck(_ change: () -> Void) -> Double {
