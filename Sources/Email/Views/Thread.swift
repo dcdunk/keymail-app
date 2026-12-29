@@ -139,7 +139,9 @@ struct ThreadView: View {
           }
           .frame(maxWidth: .infinity)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                // Not lazy: a lazy stack guesses the height of emails out of sight, and correcting the guess laid the window
+                // out over and over (freezes.stack.txt, 1.0.63). shortcut: ⇧O loads every email at once; page threads past ~100.
+                VStack(alignment: .leading, spacing: 12) {
                     let all = store.shownMessages(conversation), single = all.count == 1
                     // Inline reply (Settings → General): above the newest email when newest is on top, else below it.
                     // The ready draft sits where your reply would go: above the newest email or below it.
