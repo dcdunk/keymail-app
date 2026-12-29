@@ -612,6 +612,8 @@ final class AppStore: ObservableObject {
     var lastSynced: [String: Date] = [:]
     var quotaHits: [String: Int] = [:]
     var undoStack: [(c: Conversation, kind: UndoKind)] = []
+    /// Conversations you deleted, junked or archived here: emails up to `upTo` left, and the server knew by `confirmed`.
+    var left: [String: (upTo: Date, confirmed: Date)] = [:]
     var serverWork: [String: Task<Void, Never>] = [:]   // per conversation: the last server call, so the next waits for it
     var lastCalendarRefresh = Date()
     var stickyRow: (tab: String, id: String, index: Int)?   // the opened email keeps its row (see `visible`)

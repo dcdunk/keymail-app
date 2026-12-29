@@ -10,7 +10,7 @@ import CryptoKit
 /// Google calls carry bearer tokens and full message bodies, so they never touch the shared on-disk URL cache
 /// (~/Library/Caches/<app>/Cache.db), which isn't encrypted. Ephemeral = memory only.
 enum GoogleNet {
-    static let session = URLSession(configuration: .ephemeral)
+    nonisolated(unsafe) static var session = URLSession(configuration: .ephemeral)   // var: tests put a fake Google here
 
     /// Older builds used the shared cache: wipe whatever it stored, once.
     static func purgeOldCache() {
@@ -57,7 +57,7 @@ struct GoogleClient: Decodable {
 
 @MainActor
 final class GoogleAuth {
-    private var cache: [String: (token: String, expires: Date)] = [:]
+    var cache: [String: (token: String, expires: Date)] = [:]
     // gmail.settings.basic: out of office, signatures (send-as). Accounts added before it existed are asked again once.
     // calendar.events: answer invites (Accept / Maybe / No) on the account's own Google Calendar.
     let scopes = "profile https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.settings.basic https://www.googleapis.com/auth/calendar.events"

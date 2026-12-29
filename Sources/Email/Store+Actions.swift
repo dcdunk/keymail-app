@@ -7,6 +7,7 @@ extension AppStore {
     // MARK: Triage actions (optimistic: update locally, then tell Gmail)
 
     func modify(_ c: Conversation, add: [String] = [], remove: [String] = []) {
+        if add.contains("INBOX") { left[c.id] = nil } else if remove.contains("INBOX") { markLeft(c) }
         for m in c.messages {
             var labels = m.labelIds.filter { !remove.contains($0) }
             if m.id == c.latest.id || !add.contains("INBOX") { labels += add.filter { !labels.contains($0) } }
@@ -17,9 +18,19 @@ extension AppStore {
                 if isICloud(c.account) { try await icloudModify(c, add: add, remove: remove) }
                 else if isMicrosoft(c.account) { try await graphModify(c, add: add, remove: remove) }
                 else { try await gmail(c.account).modifyThread(c.threadId, add: add, remove: remove) }
-            } catch { report(error); try? await sync(c.account) }
+                if remove.contains("INBOX") { confirmLeft(c) }
+            } catch {
+                if remove.contains("INBOX") { left[c.id] = nil }
+                report(error); try? await sync(c.account)
+            }
         }
     }
+
+    /// This conversation is on its way out of the inbox: downloads already under way must not bring it back (see `keep`).
+    /// A reply that comes in later still arrives. The latest email counts too, for senders whose clock runs ahead.
+    func markLeft(_ c: Conversation) { left[c.id] = (max(Date(), c.latest.date), .distantFuture) }
+    /// The server has moved it, so whatever is asked for from now on is right.
+    func confirmLeft(_ c: Conversation) { left[c.id]?.confirmed = Date() }
 
     /// Gmail labels → Microsoft Graph: UNREAD = isRead, STARRED = flag, INBOX = Inbox vs Archive folder.
     func graphModify(_ c: Conversation, add: [String], remove: [String]) async throws {
@@ -163,6 +174,7 @@ extension AppStore {
     /// Tells the account's server to put these emails back in the inbox (or Done, `toInbox: false`).
     /// `notMoved` runs if the server refused the move.
     func moveToInboxOnServer(_ c: Conversation, from kind: UndoKind, toInbox: Bool = true, notMoved: @escaping () -> Void = {}) {
+        left[c.id] = nil
         serially(c.id) { [self] in
             var moved = false
             do {
@@ -211,6 +223,7 @@ extension AppStore {
         advance(after: c)
         undoStack.append((c, .trash))
         banner = "Moved to Trash. ⌘Z to undo."
+        markLeft(c)
         for m in c.messages { messages[m.key] = nil }
         state.readyDrafts[c.id] = nil   // a reply Keymail wrote for it goes too
         if threadOpen, let s = selected { open(s) }   // like Done: the next email opens (read, fully loaded)
@@ -219,6 +232,7 @@ extension AppStore {
                 if isICloud(c.account) { try await icloud(c.account).move(icloudMovable(c), to: "trash") }
                 else if isMicrosoft(c.account) { for m in c.messages where !m.labelIds.contains("SENT") { try await graph(c.account).move(m.id, to: "deleteditems") } }
                 else { try await gmail(c.account).trashThread(c.threadId) }
+                confirmLeft(c)
             } catch { report(error); putBack(c) }
         }
     }
@@ -231,6 +245,7 @@ extension AppStore {
         advance(after: c)
         undoStack.append((c, .junk))
         banner = "Marked as junk. ⌘Z to undo."
+        markLeft(c)
         for m in c.messages { messages[m.key] = nil }
         state.readyDrafts[c.id] = nil
         if threadOpen, let s = selected { open(s) }
@@ -239,6 +254,7 @@ extension AppStore {
                 if isICloud(c.account) { try await icloud(c.account).move(icloudMovable(c), to: "junk") }
                 else if isMicrosoft(c.account) { for m in c.messages where !m.labelIds.contains("SENT") { try await graph(c.account).move(m.id, to: "junkemail") } }
                 else { try await gmail(c.account).modifyThread(c.threadId, add: ["SPAM"], remove: ["INBOX"]) }
+                confirmLeft(c)
             } catch { report(error); putBack(c) }
         }
     }
@@ -247,6 +263,7 @@ extension AppStore {
     /// reports changes, so without this they stayed hidden until a full resync (up to a week).
     func putBack(_ c: Conversation) {
         guard !AppFlavor.isDemo else { return }   // demo accounts have no server, so every move "fails"
+        left[c.id] = nil
         for m in c.messages where messages[m.key] == nil { messages[m.key] = m }
         undoStack.removeAll { $0.c.id == c.id }   // nothing to undo; ⌘Z must not act on it
     }
