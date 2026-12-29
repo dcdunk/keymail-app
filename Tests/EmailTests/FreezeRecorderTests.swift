@@ -9,7 +9,7 @@ final class FreezeRecorderTests: XCTestCase {
     override func setUp() async throws {
         log = FileManager.default.temporaryDirectory.appendingPathComponent("freeze-\(UUID().uuidString).log")
     }
-    override func tearDown() async throws { try? FileManager.default.removeItem(at: log) }
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: log); try? FileManager.default.removeItem(at: log.deletingPathExtension().appendingPathExtension("stack.txt")) }
 
     func pump(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
     var text: String { (try? String(contentsOf: log, encoding: .utf8)) ?? "" }
@@ -28,6 +28,24 @@ final class FreezeRecorderTests: XCTestCase {
         XCTAssertEqual(text.components(separatedBy: "FREEZE started").count - 1, 1, "one freeze, one note: " + text)
         let attrs = try? FileManager.default.attributesOfItem(atPath: log.path)
         XCTAssertEqual(attrs?[.posixPermissions] as? Int, 0o600, "readable by you only")
+    }
+
+    @inline(never) func stuckInThisFunction(_ seconds: Double) { let end = Date().addingTimeInterval(seconds); while Date() < end {} }
+
+    /// "What was on screen" wasn't enough to find a freeze's cause: the note has to name the code it was stuck in.
+    func testFreezeRecordsTheCodeItWasStuckIn() throws {
+        let r = FreezeRecorder(log: log, threshold: 0.15, interval: 0.02)
+        defer { r.stop(); try? FileManager.default.removeItem(at: r.stack) }
+        r.start { "x" }
+        pump(0.1)
+        stuckInThisFunction(3)
+        var mode: Int?
+        for _ in 0..<100 where mode != 0o600 {
+            pump(0.1)
+            mode = (try? FileManager.default.attributesOfItem(atPath: r.stack.path))?[.posixPermissions] as? Int
+        }
+        XCTAssertEqual(mode, 0o600, "readable by you only")
+        XCTAssertTrue(try String(contentsOf: r.stack, encoding: .utf8).contains("stuckInThisFunction"))
     }
 
     func testAResponsiveAppWritesNothing() {
