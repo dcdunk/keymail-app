@@ -67,6 +67,44 @@ final class QAFindingsTests: XCTestCase {
         XCTAssertLessThan(stuck, 500, "ms the app was frozen while a word was typed in search")
     }
 
+    func openThread(messages n: Int) {
+        var all: [String: Message] = [:]
+        for k in 0..<n {
+            let m = Message(id: "c\(k)", threadId: "long", account: me, from: "Person \(k % 3) <p\(k % 3)@x.com>", to: me, subject: "Long conversation", snippet: "Preview \(k)",
+                            date: Date().addingTimeInterval(-Double(n - k) * 900), labelIds: ["INBOX"], html: "<div style='height:\(150 + k % 5 * 180)px'>Email \(k)</div>")
+            all[m.key] = m
+        }
+        store.messages = all; store.goTab(inboxTab); showWindow()
+        store.open(store.visible[0]); pump(0.8)
+    }
+    /// The scroll area holding the open conversation: the one with emails in it.
+    func threadScroll() -> NSScrollView? {
+        func find<T: NSView>(_ v: NSView, _: T.Type) -> [T] { (v as? T).map { [$0] } ?? v.subviews.flatMap { find($0, T.self) } }
+        return find(win!.contentView!, PassThroughWebView.self).first?.enclosingScrollView
+    }
+
+    /// The freeze recording from the user's work Mac (1.0.63, 2026-12-29) shows the open email's scroll area laying itself
+    /// out again and again. It was a lazy stack, which guesses the height of emails out of sight and corrects the guess later.
+    /// The freeze itself doesn't reproduce in tests; this guards what fed it: the height must be right from the start.
+    func testAnOpenConversationsHeightIsNeverAGuess() throws {
+        openThread(messages: 12); store.toggleAllMessages(); pump(1.5)
+        let s = try XCTUnwrap(threadScroll()), doc = try XCTUnwrap(s.documentView), before = doc.frame.height
+        XCTAssertGreaterThan(before, s.contentView.bounds.height * 2, "long enough to have emails out of sight")
+        for y in stride(from: 0, through: before, by: 400) { s.contentView.scroll(to: NSPoint(x: 0, y: y)); s.reflectScrolledClipView(s.contentView); pump(0.05) }
+        pump(0.8)
+        XCTAssertEqual(doc.frame.height, before, accuracy: 2, "scrolling through the emails must not change the conversation's height")
+    }
+
+    /// Every email is laid out up front now, so long conversations must stay quick to open and to open in full (⇧O).
+    func testLongConversationsStayQuick() {
+        openThread(messages: 60); store.selectedID = nil; pump(0.2)
+        let opening = longestBlock(for: 0.6) { store.open(store.visible[0]) }
+        let all = longestBlock(for: 1.5) { store.toggleAllMessages() }
+        print("QA 60-email conversation: opening \(Int(opening)) ms, opening every email \(Int(all)) ms")
+        XCTAssertLessThan(opening, 500, "ms stuck opening a 60-email conversation")
+        XCTAssertLessThan(all, 3000, "ms stuck opening all 60 emails at once")
+    }
+
     /// The same for pressing Return, which didn't use the text already worked out for type-ahead either.
     func testRunningASearchDoesNotFreezeTheApp() {
         fillMailbox(600)
