@@ -2,7 +2,8 @@
 # Refuses to push if any test fails, including CoreFlowsTests (send/receive, every keyboard command, row actions).
 # Enabled per clone with: git config core.hooksPath .githooks
 echo "pre-push: running tests…"
-if ! swift test > /tmp/keymail-prepush.log 2>&1; then
+TEST=(./scripts/test.sh); [[ -x scripts/test.sh ]] || TEST=(swift test)   # this hook also serves worktrees on older branches
+if ! "${TEST[@]}" > /tmp/keymail-prepush.log 2>&1; then
   grep -E "error: -|failed" /tmp/keymail-prepush.log | head -20
   echo "pre-push: tests failed, push blocked. Full log: /tmp/keymail-prepush.log"
   exit 1

@@ -20,7 +20,7 @@ if [[ "$MODE" == "--release" ]]; then
     exit 1
   fi
 fi
-swift test
+./scripts/test.sh
 swift build -c release
 APP="$NAME.app"
 VERSION=$(cat VERSION)
