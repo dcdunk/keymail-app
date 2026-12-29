@@ -72,17 +72,17 @@ final class ResponsivenessTests: XCTestCase {
     func testMailThatIsAlreadyHereChangesNothing() {
         let a = Message(id: "a", threadId: "t", account: me, from: "Ann <ann@x.com>", labelIds: ["INBOX"], text: "one")
         let b = Message(id: "b", threadId: "t", account: me, from: "Bob <bob@x.com>", labelIds: ["INBOX"], text: "two")
-        store.keep([a])
+        store.keep([a], asked: Date())
         XCTAssertEqual(store.messages[a.key], a, "a new email arrives")
         var changes = 0
         let watch = store.$messages.dropFirst().sink { _ in changes += 1 }
         defer { watch.cancel() }
-        store.keep([a])
+        store.keep([a], asked: Date())
         store.setLabels(["INBOX"], on: a)
         XCTAssertEqual(changes, 0, "same mail, same flags: nothing redraws")
 
         var edited = a; edited.text = "edited"
-        store.keep([edited, b])
+        store.keep([edited, b], asked: Date())
         XCTAssertEqual(changes, 1, "a whole thread is one change")
         XCTAssertEqual(store.messages[a.key]?.text, "edited"); XCTAssertEqual(store.messages[b.key], b)
         store.setLabels(["INBOX", "UNREAD"], on: edited)

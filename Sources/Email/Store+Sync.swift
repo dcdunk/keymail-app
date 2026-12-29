@@ -93,7 +93,7 @@ extension AppStore {
     func sync(_ a: String) async throws {
         if isICloud(a) { return try await syncICloud(a) }
         if isMicrosoft(a) { return try await syncMicrosoft(a) }
-        let g = gmail(a)
+        let g = gmail(a), asked = Date()
         if let h = state.historyIds[a], let result = try await g.history(since: h) {
             let delta = parseHistory(result.pages)
             for id in delta.deleted { messages["\(a)|\(id)"] = nil }
@@ -106,7 +106,7 @@ extension AppStore {
                 else if info.labels.contains("INBOX") || info.labels.contains("SENT") || cachedThreads.contains(info.threadId) { toFetch.append(id) }
             }
             let got = await g.fetch(toFetch)
-            for m in got.messages { messages[m.key] = m }
+            keep(got.messages, asked: asked)
             // Some new mail didn't download (Google busy): keep the old bookmark so the next check asks for it again.
             // Moving on anyway lost those emails until a full resync, about a week later.
             guard got.failed == 0 else { throw URLError(.cannotLoadFromNetwork) }
@@ -119,7 +119,7 @@ extension AppStore {
 
     /// Reloads the inbox list, downloading only messages not already cached, then saves the history bookmark.
     func fullSync(_ a: String) async throws {
-        let g = gmail(a)
+        let g = gmail(a), asked = Date()
         busy = "Loading \(a)…"
         defer { busy = nil }
         log("\(a): full sync start")
@@ -128,13 +128,13 @@ extension AppStore {
         let ids = try await g.listIds("in:inbox", max: 300)
         let have = Set(messages.values.filter { $0.account == a }.map(\.id))
         let got = await g.fetch(ids.filter { !have.contains($0) }), fetched = got.messages
-        let keep = Set(ids)
+        let inInbox = Set(ids)
         // Drop cached messages that left the inbox, unless they belong to a thread still in it.
-        let inboxThreads = Set(messages.values.filter { $0.account == a && keep.contains($0.id) }.map(\.threadId) + fetched.map(\.threadId))
+        let inboxThreads = Set(messages.values.filter { $0.account == a && inInbox.contains($0.id) }.map(\.threadId) + fetched.map(\.threadId))
         let shown = searchResults ?? []   // a search or folder on screen keeps its emails
-        messages = messages.filter { $0.value.account != a || keep.contains($0.value.id) || inboxThreads.contains($0.value.threadId)
+        messages = messages.filter { $0.value.account != a || inInbox.contains($0.value.id) || inboxThreads.contains($0.value.threadId)
             || shown.contains(a + "|" + $0.value.threadId) }
-        for m in fetched { messages[m.key] = m }
+        keep(fetched, asked: asked)
         log("\(a): full sync done, \(ids.count) in inbox, \(fetched.count) new, \(got.failed) failed")
         // Some inbox mail didn't download (rate limit on a first sync of 300): no bookmark, so the next check runs a
         // full sync again and fetches just those. Saving it anyway skipped them until the bookmark next expired.
@@ -152,7 +152,7 @@ extension AppStore {
 
     /// iCloud has no change feed: compare the last 30 days of INBOX with the cache and fetch only new messages.
     func syncICloud(_ a: String) async throws {
-        let mine = messages.values.filter { $0.account == a }
+        let mine = messages.values.filter { $0.account == a }, asked = Date()
         let result = try await icloud(a).syncInbox(cached: Set(mine.compactMap { Int($0.id) }))
         if result.reset {   // renumbered on the server: the old copies would get the wrong flags, archive the wrong email
             log("\(a): mailbox renumbered by the server, reloading the inbox")
@@ -170,13 +170,13 @@ extension AppStore {
             if flags.contains("\\Flagged") { labels.append("STARRED") }
             setLabels(labels, on: m)
         }
-        for m in result.new { messages[m.key] = m }
+        keep(result.new, asked: asked)
     }
 
     /// Microsoft: the newest 300 inbox emails, however old. Read/flag/Focused changes come from the list;
     /// full bodies are fetched only for emails not cached yet; emails that left the inbox are dropped.
     func syncMicrosoft(_ a: String) async throws {
-        let g = graph(a)
+        let g = graph(a), asked = Date()
         let list = try await g.inbox()
         let byId = Dictionary(list.compactMap { j in (j["id"] as? String).map { ($0, j) } }, uniquingKeysWith: { x, _ in x })
         for m in messages.values where m.account == a && m.labelIds.contains("INBOX") {   // Sent/Archive copies stay
@@ -196,7 +196,7 @@ extension AppStore {
                 for await m in group { if let m { out.append(m) } }
                 return out
             }
-            for m in fetched { messages[m.key] = m }
+            keep(fetched, asked: asked)
         }
     }
 
@@ -226,7 +226,9 @@ extension AppStore {
                     state.bumped[s.conversationId] = now
                 }
                 state.snoozes.removeAll { $0 == s }
-                for m in try await g.thread(s.threadId) { messages[m.key] = m }
+                left[s.conversationId] = nil   // it's back in the inbox
+                let asked = Date()
+                keep(try await g.thread(s.threadId), asked: asked)
             } catch let e as HTTPError where e.status == 404 {
                 state.snoozes.removeAll { $0 == s }   // the email was deleted: nothing to bring back, so stop retrying
             } catch { report(error) }

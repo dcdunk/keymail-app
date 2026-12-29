@@ -51,7 +51,8 @@ extension AppStore {
             searchResults = Set(state.snoozes.map(\.conversationId))
             Task {
                 for s in state.snoozes where isGmail(s.account) && !messages.values.contains(where: { $0.account == s.account && $0.threadId == s.threadId }) {
-                    for m in (try? await gmail(s.account).thread(s.threadId)) ?? [] { messages[m.key] = m }
+                    let asked = Date()
+                    keep((try? await gmail(s.account).thread(s.threadId)) ?? [], asked: asked)
                 }
             }
         default: break
@@ -180,10 +181,10 @@ extension AppStore {
             return (ids, false)
         }
         do {
-            let g = gmail(a)
+            let g = gmail(a), asked = Date()
             let found = try await g.listIds(q, max: limit)
             let missing = found.filter { messages["\(a)|\($0)"] == nil }
-            for m in await g.messages(missing) { messages[m.key] = m }
+            keep(await g.messages(missing), asked: asked)
             var ids: Set<String> = []
             for id in found { if let m = messages["\(a)|\(id)"] { ids.insert(a + "|" + m.threadId) } }
             return (ids, found.count >= limit)
@@ -193,8 +194,9 @@ extension AppStore {
     /// iCloud and Yahoo: the IMAP server searches Inbox, Archive and Sent.
     func icloudSearch(_ q: SearchQuery, account a: String, limit: Int) async throws -> (ids: Set<String>, more: Bool) {
         let have = Set(messages.values.filter { $0.account == a }.map(\.id))
+        let asked = Date()
         let r = try await icloud(a).search(imapSearchCriteria(q), limit: limit, have: have)
-        for m in r.new { messages[m.key] = m }
+        keep(r.new, asked: asked)
         log("\(a): search matched \(r.ids.count) on the server, downloaded \(r.new.count)")
         let hits = r.ids.compactMap { messages[a + "|" + $0] }
             .filter { !q.hasAttachment || $0.attachments.contains { !$0.isInline } }   // IMAP can't search for attachments
@@ -205,7 +207,7 @@ extension AppStore {
     func graphSearch(_ q: SearchQuery, account a: String, limit: Int) async throws -> (ids: Set<String>, more: Bool) {
         let text = graphSearchText(q)
         guard !text.isEmpty else { return ([], false) }   // filters only (dates, unread): the cached matches are shown
-        let g = graph(a)
+        let g = graph(a), asked = Date()
         let found = try await g.search(text, limit: limit)
         var check = q; check.words = ""; check.hasAttachment = false   // words were matched in the body too, by Microsoft
         var hits: [(id: String, folder: String)] = []
@@ -224,7 +226,7 @@ extension AppStore {
             }
             for var m in got {
                 if hits.first(where: { $0.id == m.id })?.folder == "sent" { m.labelIds = m.labelIds.filter { $0 != "UNREAD" } + ["SENT"] }
-                messages[m.key] = m
+                keep([m], asked: asked)
             }
         }
         return (Set(hits.compactMap { messages[a + "|" + $0.id].map { a + "|" + $0.threadId } }), found.count >= limit)
@@ -234,6 +236,7 @@ extension AppStore {
     func fetchFolder(_ which: String, account a: String, limit: Int = AppStore.searchPage) async {
         // Drafts are re-read in full each time, so ones sent or deleted elsewhere drop out of the folder.
         let have = which == "drafts" ? [] : Set(messages.values.filter { $0.account == a }.map(\.id))
+        let asked = Date()
         do {
             let found = isMicrosoft(a) ? try await graph(a).recent(which, limit: limit, skip: have) : try await icloud(a).recent(which, limit: limit, skip: have)
             if which == "drafts" {
@@ -241,7 +244,7 @@ extension AppStore {
                 let keep = Set(found.map(\.key))
                 messages = messages.filter { $0.value.account != a || !$0.value.labelIds.contains("DRAFT") || keep.contains($0.key) }
             }
-            for m in found { messages[m.key] = m }
+            keep(found, asked: asked)
         } catch { log("\(a): \(which) folder: \(error.localizedDescription.prefix(200))") }
     }
 

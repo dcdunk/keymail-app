@@ -259,8 +259,9 @@ extension AppStore {
         Task {
             // Pull the whole thread, including older messages that already left the inbox.
             if !isGmail(c.account) { await loadInlineImages(c.messages); return }
+            let asked = Date()
             if let msgs = try? await gmail(c.account).thread(c.threadId) {
-                keep(msgs)
+                keep(msgs, asked: asked)
                 await loadInlineImages(msgs)
             }
         }
@@ -268,8 +269,13 @@ extension AppStore {
 
     /// Files emails from the server in one change, and none at all when they're already here: every change to `messages`
     /// rebuilds the lists and redraws the window.
-    func keep(_ msgs: [Message]) {
-        let new = msgs.filter { messages[$0.key] != $0 }
+    /// `asked`: when the request went out. An answer from before the server handled your delete, junk or Done still shows
+    /// the email in the inbox, so those copies are skipped; filing them brought the email back and you had to delete it twice.
+    func keep(_ msgs: [Message], asked: Date) {
+        let new = msgs.filter { m in
+            if let l = left[m.account + "|" + m.threadId], m.date <= l.upTo, asked <= l.confirmed { return false }
+            return messages[m.key] != m
+        }
         if !new.isEmpty { messages.merge(new.map { ($0.key, $0) }) { $1 } }
     }
 
