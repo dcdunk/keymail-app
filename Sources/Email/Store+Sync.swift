@@ -241,8 +241,7 @@ extension AppStore {
                 let transient = (error as? HTTPError)?.isTransient == true || error is URLError || error is NWError
                 if transient && now.timeIntervalSince(job.at) < 3600 { continue }
                 state.scheduled.removeAll { $0.id == job.id }
-                let m = openCompose(job.draft, context: nil)
-                m.error = "Your scheduled email wasn't sent: \(error.localizedDescription.prefix(160))"
+                giveBack(job.draft, remindDays: job.remindDays, error: "Your scheduled email wasn't sent: \(error.localizedDescription.prefix(160))")
             }
         }
         for f in state.followUps where f.due <= now {

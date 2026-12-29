@@ -191,6 +191,24 @@ public func composeHTML(_ d: Draft) -> String? {
     return "<!doctype html><html><body style=\"font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:14px\">\(html)</body></html>"
 }
 
+/// The text a saved draft reopens with: bold, links and lists come back from its HTML. The signature and the quoted
+/// original below come from the plain version, where the quote keeps its ">" marks.
+public func draftBody(_ m: Message) -> String {
+    let plain = m.plainText.replacingOccurrences(of: "\r\n", with: "\n")
+    guard let html = m.html else { return plain }
+    var top = html, below = ""
+    if let sig = html.range(of: "<div class=\"signature\">"), let p = plain.range(of: "\n" + signatureDelimiter) {
+        top = String(html[..<sig.lowerBound]); below = String(plain[plain.index(after: p.lowerBound)...])
+    } else if let quoted = splitQuoted(plain).quoted {
+        let h = splitQuotedHTML(html)
+        if h.quoted != nil { top = h.body; below = quoted }
+        else if let q = html.range(of: "<blockquote", options: .caseInsensitive) { top = String(html[..<q.lowerBound]); below = quoted }
+    }
+    let body = Markup.fromHTML(top).trimmingCharacters(in: .newlines)
+    guard Markup.has(body) else { return plain }   // nothing to bring back
+    return body + (below.isEmpty ? "" : "\n\n" + below)
+}
+
 /// A saved signature as (plain text for the compose box, HTML for sending). Plain signatures have no HTML.
 public func signatureParts(_ stored: String) -> (plain: String, html: String?) {
     let s = stored.trimmingCharacters(in: .whitespacesAndNewlines)

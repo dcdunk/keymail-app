@@ -105,16 +105,15 @@ struct TokenSearchBar: View {
         try? await Task.sleep(nanoseconds: 120_000_000)
         guard !Task.isCancelled else { return }
         let text = store.searchText, current = store.search
-        list = EmailCore.searchSuggestions(text, current: current, messages: Array(store.messages.values), me: store.me)
+        let suggested = await AppStore.suggestions(text, current, store.messages, me: store.me, store.searchTexts)
+        guard !Task.isCancelled else { return }
+        list = suggested
         let t = text.trimmingCharacters(in: .whitespaces)
         guard t.count >= 2 || !current.isEmpty else { quickMatches = []; return }
         var q = current
         if !t.isEmpty, !t.contains(":") { q.words = [q.words, t].filter { !$0.isEmpty }.joined(separator: " ") }
-        var found: [Conversation] = []
-        for c in store.allConversations where c.messages.contains(where: { matchesSearch($0, q, hay: store.searchHay($0)) }) {
-            found.append(c); if found.count == 3 { break }
-        }
-        quickMatches = found
+        let found = await AppStore.search(store.allConversations, q, store.searchTexts, limit: 3)
+        if !Task.isCancelled { quickMatches = found }
     }
 
     var body: some View {

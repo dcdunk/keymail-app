@@ -20,6 +20,7 @@ public struct Message: Codable, Identifiable, Hashable {
     public var attachments: [AttachmentRef] = []
     public var replyTo: String?        // Reply-To header, if any
     public var authFailed: Bool?       // the sender's domain failed SPF/DKIM/DMARC (from Authentication-Results)
+    public var bcc: String?            // Bcc header: only your own drafts and sent mail have one
     public var calendar: String?       // a calendar invite carried inside the email (text/calendar part), if any
 
     public init(id: String, threadId: String, account: String, from: String, to: String = "", cc: String = "",
@@ -68,25 +69,33 @@ public func plainFromHTML(_ html: String) -> String {
         return decodeEntities(s).trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-/// Removes <tag ...>...</tag> blocks with plain substring searches. An unclosed block drops the rest of the text.
+/// Removes <tag ...>...</tag> blocks. An unclosed block drops the rest of the text.
+/// Reads bytes: case-insensitive string searches here were nearly all of the time a search took.
 func removeBlocks(_ html: String, tags: [String]) -> String {
-    var s = html
-    for tag in tags {
-        var out = "", rest = s[...]
-        while let open = rest.range(of: "<" + tag, options: .caseInsensitive) {
-            // "<head" must not match "<header": the tag name has to end there.
-            if open.upperBound < rest.endIndex, let c = rest[open.upperBound].unicodeScalars.first,
-               !(c == ">" || c == "/" || CharacterSet.whitespacesAndNewlines.contains(c)) {
-                out += rest[..<open.upperBound]; rest = rest[open.upperBound...]; continue
-            }
-            out += rest[..<open.lowerBound]
-            guard let close = rest[open.upperBound...].range(of: "</" + tag, options: .caseInsensitive) else { rest = rest[rest.endIndex...]; break }
-            let end = rest[close.upperBound...].firstIndex(of: ">").map { rest.index(after: $0) } ?? rest.endIndex
-            rest = rest[end...]
+    var s = Array(html.utf8)
+    /// Where `word` (lowercase) next starts at or after `i`, ignoring case.
+    func find(_ word: [UInt8], from i: Int) -> Int? {
+        var i = i
+        while i + word.count <= s.count {
+            if s[i] == word[0], (1..<word.count).allSatisfy({ s[i + $0] == word[$0] || (65...90).contains(s[i + $0]) && s[i + $0] + 32 == word[$0] }) { return i }
+            i += 1
         }
-        s = out + rest
+        return nil
     }
-    return s
+    for tag in tags {
+        let opening = Array("<\(tag)".utf8), closing = Array("</\(tag)".utf8)
+        var out: [UInt8] = [], pos = 0
+        while let open = find(opening, from: pos) {
+            let after = open + opening.count
+            // "<head" must not match "<header": the tag name has to end there.
+            if after < s.count, ![62, 47, 32, 9, 10, 11, 12, 13].contains(s[after]) { out += s[pos..<after]; pos = after; continue }
+            out += s[pos..<open]
+            guard let close = find(closing, from: after), let end = s[close...].firstIndex(of: 62) else { pos = s.count; break }
+            pos = end + 1
+        }
+        if pos > 0 { s = out + s[pos...] }
+    }
+    return String(decoding: s, as: UTF8.self)
 }
 
 public struct AttachmentRef: Codable, Hashable {
@@ -107,21 +116,34 @@ public func linkify(_ escaped: String) -> String {
 /// Only text between tags changes; text already inside a link, or in style, script, title or head, is left alone.
 public func linkifyHTML(_ html: String) -> String {
     guard html.range(of: "http", options: .caseInsensitive) != nil else { return html }
-    let tag = try! NSRegularExpression(pattern: "<!--[\\s\\S]*?-->|<[^>]*>")
     let ns = html as NSString
     var out = "", pos = 0, skip: String? = nil   // the closing tag we're waiting for, while inside <a>, <style>…
     func text(_ r: NSRange) {
         let t = ns.substring(with: r)
         out += skip == nil && t.range(of: "http", options: .caseInsensitive) != nil ? linkify(t) : t
     }
-    for m in tag.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
-        if m.range.location > pos { text(NSRange(location: pos, length: m.range.location - pos)) }
-        let t = ns.substring(with: m.range)
+    func find(_ s: String, from i: Int) -> Int? {
+        guard i < ns.length else { return nil }
+        let r = ns.range(of: s, options: .literal, range: NSRange(location: i, length: ns.length - i))
+        return r.location == NSNotFound ? nil : r.location
+    }
+    // Plain searches that stop for good at the first miss: a regex reread the rest of the email for every "<" that
+    // never closes, which froze the app for seconds on a broken email.
+    var commentsClose = true
+    while let start = find("<", from: pos) {
+        var end: Int?
+        if commentsClose, ns.length - start >= 4, ns.substring(with: NSRange(location: start, length: 4)) == "<!--" {
+            end = find("-->", from: start + 4).map { $0 + 3 }
+            commentsClose = end != nil
+        }
+        guard let end = end ?? find(">", from: start + 1).map({ $0 + 1 }) else { break }
+        if start > pos { text(NSRange(location: pos, length: start - pos)) }
+        let t = ns.substring(with: NSRange(location: start, length: end - start))
         let name = t.dropFirst().prefix { $0.isLetter || $0 == "/" }.lowercased()
         if let s = skip { if name == "/" + s { skip = nil } }
         else if ["a", "style", "script", "title", "head", "textarea"].contains(name) { skip = name }
         out += t
-        pos = m.range.location + m.range.length
+        pos = end
     }
     if pos < ns.length { text(NSRange(location: pos, length: ns.length - pos)) }
     return out

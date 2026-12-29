@@ -175,6 +175,7 @@ public func messageFromRaw(_ raw: Data, uid: Int, flags: [String], account: Stri
                         return inlineImages(html, map)
                     }, text: p.text, attachments: p.attachments.map(\.ref))
     m.replyTo = h["reply-to"]
+    m.bcc = h["bcc"]
     m.calendar = p.calendar ?? p.attachments.first { $0.ref.mimeType == "text/calendar" || $0.ref.name.lowercased().hasSuffix(".ics") }
         .map { String(decoding: $0.data, as: UTF8.self) }
     m.authFailed = authenticationFailed(h["authentication-results"])

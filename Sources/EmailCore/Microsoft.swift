@@ -28,7 +28,7 @@ public func friendlyMicrosoftSignInError(_ description: String?) -> String {
 }
 
 /// Fields Keymail asks Graph for when listing a folder: enough for the inbox row and threading, no body.
-public let graphListFields = "id,conversationId,from,toRecipients,ccRecipients,replyTo,subject,bodyPreview,receivedDateTime,isRead,flag,inferenceClassification,internetMessageId,hasAttachments,isDraft"
+public let graphListFields = "id,conversationId,from,toRecipients,ccRecipients,bccRecipients,replyTo,subject,bodyPreview,receivedDateTime,isRead,flag,inferenceClassification,internetMessageId,hasAttachments,isDraft"
 /// Extra fields for a full message: the body and the raw headers (for unsubscribe and the spoofing check).
 public let graphBodyFields = "body,internetMessageHeaders"
 
@@ -60,6 +60,7 @@ public func messageFromGraph(_ j: [String: Any], account: String, inInbox: Bool)
                     date: date, labelIds: labels, messageIdHeader: j["internetMessageId"] as? String ?? "")
     let replyTo = graphAddresses(j["replyTo"])
     if !replyTo.isEmpty { m.replyTo = replyTo }
+    m.bcc = graphAddresses(j["bccRecipients"])
     if let body = j["body"] as? [String: Any], let content = body["content"] as? String {
         if (body["contentType"] as? String)?.lowercased() == "html" { m.html = content } else { m.text = content }
     }

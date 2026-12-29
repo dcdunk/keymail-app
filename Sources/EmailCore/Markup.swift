@@ -70,6 +70,77 @@ public enum Markup {
         return (out, spans)
     }
 
+    /// The reverse of `toHTML`: a saved draft's HTML back to text with markers, so reopening it keeps bold, italic,
+    /// links and lists. Other styling (fonts, colors) has no marker and is left out.
+    public static func fromHTML(_ html: String) -> String {
+        let ns = removeBlocks(html, tags: ["style", "script", "head", "title"]) as NSString
+        var out = "", spans: [Span] = [], bold = 0, italic = 0, link: String?, pos = 0
+        var lists: [Int?] = []   // open lists: nil is bullets, a number is the next item's
+        func add(_ s: String) {
+            guard !s.isEmpty else { return }
+            let sp = Span(range: NSRange(location: out.utf16.count, length: s.utf16.count), bold: bold > 0, italic: italic > 0, link: link)
+            out += s
+            guard sp.bold || sp.italic || sp.link != nil else { return }
+            if let l = spans.last, l.sameStyle(sp), NSMaxRange(l.range) == sp.range.location { spans[spans.count - 1].range.length += sp.range.length }
+            else { spans.append(sp) }
+        }
+        func newLine() { if !out.isEmpty, !out.hasSuffix("\n") { out += "\n" } }
+        func text(_ end: Int) {
+            guard end > pos else { return }
+            var s = ns.substring(with: NSRange(location: pos, length: end - pos))
+                .replacingOccurrences(of: "&nbsp;&nbsp;&nbsp;&nbsp;", with: "\t")   // how toHTML writes a tab
+                .replacingOccurrences(of: "[ \r\n]+", with: " ", options: .regularExpression)
+            if out.isEmpty || out.hasSuffix("\n") { s = String(s.drop { $0 == " " }) }
+            add(decodeEntities(s).replacingOccurrences(of: "\u{A0}", with: " "))
+        }
+        while pos < ns.length {
+            let rest = NSRange(location: pos, length: ns.length - pos)
+            let open = ns.range(of: "<", options: .literal, range: rest)
+            guard open.location != NSNotFound else { break }
+            let close = ns.range(of: ">", options: .literal, range: NSRange(location: open.location, length: ns.length - open.location))
+            guard close.location != NSNotFound else { break }
+            text(open.location)
+            let tag = ns.substring(with: NSRange(location: open.location + 1, length: close.location - open.location - 1))
+            pos = close.location + 1
+            func number(_ name: String) -> Int? { attribute(name, tag).flatMap { Int($0) } }
+            switch tag.prefix(while: { $0.isLetter || $0.isNumber || $0 == "/" }).lowercased() {
+            case "b", "strong": bold += 1
+            case "/b", "/strong": bold = max(0, bold - 1)
+            case "i", "em": italic += 1
+            case "/i", "/em": italic = max(0, italic - 1)
+            case "a": link = attribute("href", tag).map(decodeEntities).flatMap { u in
+                ["http://", "https://", "mailto:"].contains { u.lowercased().hasPrefix($0) } && !u.contains(where: { $0.isWhitespace || $0 == ")" }) ? u : nil }
+            case "/a":
+                // An address that is its own label was a plain web address, made clickable for sending.
+                if let l = link, let s = spans.last, s.link == l, (out as NSString).substring(with: s.range) == l {
+                    if s.bold || s.italic { spans[spans.count - 1].link = nil } else { spans.removeLast() }
+                }
+                link = nil
+            case "br", "br/": out += "\n"
+            case "ul": newLine(); lists.append(nil)
+            case "ol": newLine(); lists.append(number("start") ?? 1)
+            case "/ul", "/ol": newLine(); _ = lists.popLast()
+            case "li":
+                newLine()
+                let kind: ListFormat.Kind = lists.last.flatMap { $0 }.map { .number($0) } ?? .bullet
+                out += ListFormat.prefix(max(0, lists.count - 1), kind)
+                if case .number(let n) = kind { lists[lists.count - 1] = n + 1 }
+            case "p", "/p", "div", "/div", "/li", "tr", "/tr", "blockquote", "/blockquote", "h1", "h2", "h3", "/h1", "/h2", "/h3": newLine()
+            default: break
+            }
+        }
+        text(ns.length)
+        return render(out, spans)
+    }
+
+    /// One attribute's value from inside a tag.
+    private static func attribute(_ name: String, _ tag: String) -> String? {
+        let ns = tag as NSString
+        guard let re = try? NSRegularExpression(pattern: "\\s\(name)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", options: .caseInsensitive),
+              let m = re.firstMatch(in: tag, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        return (1...3).map { m.range(at: $0) }.first { $0.location != NSNotFound }.map(ns.substring)
+    }
+
     /// The reverse of `parse`: markers around each formatted stretch. Styles close before a line break and never
     /// start or end on a space, so what this writes always parses back the same.
     public static func render(_ text: String, _ spans: [Span]) -> String {

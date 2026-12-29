@@ -40,6 +40,7 @@ import EmailCore
 
     func load(_ domain: String, senderName: String? = nil) async {
         let sites = logoSites(for: domain, senderName: senderName), domain = sites.first ?? domain
+        guard !AppFlavor.isTesting else { return }   // tests never contact the made-up senders' websites
         guard !tried.contains(domain), UserDefaults.standard.object(forKey: "loadSenderLogos") as? Bool ?? true else { return }
         tried.insert(domain)
         let file = dir.appendingPathComponent(domain + ".png"), none = dir.appendingPathComponent(domain + ".none")

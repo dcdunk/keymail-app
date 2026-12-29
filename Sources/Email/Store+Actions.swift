@@ -102,13 +102,35 @@ extension AppStore {
                 self.banner = "Sent."
                 await self.tick()
             } catch {
-                let m = ComposeModel(draft: d, context: nil); m.remindDays = remindDays
-                m.error = "Not sent: \(error.localizedDescription)"
-                self.composing = m
+                self.giveBack(d, remindDays: remindDays, error: "Not sent: \(error.localizedDescription)")
             }
         }
         pendingSends.append(PendingSend(draft: d, remindDays: remindDays, task: task))
         banner = delay > 0 ? "Sending in \(delay)s… ⌘Z to undo." : nil
+    }
+
+    /// Reopens an email that didn't go out (`error`) or that you took back (nil). While you're writing another one it
+    /// waits, saved on this Mac, and opens when you close that one.
+    func giveBack(_ d: Draft, remindDays: Int?, error: String?) {
+        if let open = composing, !open.draft.isBlank || open.draftMessage != nil {
+            state.unsent.append(UnsentEmail(draft: d, remindDays: remindDays, error: error))
+            let name = "“\(d.subject.isEmpty ? "(no subject)" : d.subject)”"
+            banner = "\(error == nil ? "Send cancelled." : "\(name) wasn't sent.") \(error == nil ? name : "It") opens when you close this draft."
+            return
+        }
+        let m = ComposeModel(draft: d, context: nil); m.remindDays = remindDays; m.error = error
+        composing = m
+        if error == nil { banner = "Send cancelled. Your draft is back." }
+    }
+
+    /// The next email that was waiting for the compose window to be free.
+    func openNextUnsent() {
+        guard !state.unsent.isEmpty else { return }
+        DispatchQueue.main.async { [self] in   // after whatever closed the last draft, which may open another right away
+            guard composing == nil, !state.unsent.isEmpty else { return }
+            let next = state.unsent.removeFirst()
+            giveBack(next.draft, remindDays: next.remindDays, error: next.error)
+        }
     }
 
     /// Quitting while an email waits out its undo window: send it now instead of dropping it. If it can't go out,
@@ -126,9 +148,7 @@ extension AppStore {
     func undo() {
         if let p = pendingSends.popLast() {
             p.task.cancel()
-            let m = ComposeModel(draft: p.draft, context: nil); m.remindDays = p.remindDays
-            composing = m
-            banner = "Send cancelled. Your draft is back."
+            giveBack(p.draft, remindDays: p.remindDays, error: nil)
             return
         }
         guard let (c, kind) = undoStack.popLast() else { banner = "Nothing to undo."; return }

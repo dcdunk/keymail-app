@@ -90,6 +90,7 @@ extension AppStore {
         var parts = ["screen=\(screen)", "layout=\(inboxLayout)", "shown=\(visible.count)",
                      "window=\(Int(mainFrame.width))x\(Int(mainFrame.height))", "context=\(contextVisible)", "folders=\(foldersVisible)",
                      "scrollbars=\(NSScroller.preferredScrollerStyle == .legacy ? "always" : "overlay")", "textScale=\(Font.scale)"]
+        if searchOpen { parts.append("search=open") }
         if settingsOpen { parts.append("settings=open") }
         if composing != nil { parts.append("compose=open") }
         if let c = selected {
