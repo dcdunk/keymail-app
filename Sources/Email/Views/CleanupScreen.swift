@@ -12,9 +12,10 @@ struct ToolScreenView: View {
             HStack(spacing: 8) {
                 circle("chevron.left", "Back to inbox (Esc)") { store.closeTool() }
                 HStack(spacing: 8) {
-                    Text(["Clean up", "Insights", "Packages"][[ToolScreen.cleanup, .insights, .packages].firstIndex(of: screen)!])
+                    Text(["Clean up", "Insights", "Packages", "Outbox"][[ToolScreen.cleanup, .insights, .packages, .outbox].firstIndex(of: screen)!])
                         .font(.scaled(size: 15, weight: .semibold))
                     Text(screen == .cleanup ? "\(store.cleanupSenders.count) senders"
+                         : screen == .outbox ? "\(store.state.outbox.count) email\(store.state.outbox.count == 1 ? "" : "s")"
                          : screen == .packages ? "\(store.packagesOnTheWay) on the way" : "last \(store.insightsDays) days")
                         .font(.scaled(size: 13)).foregroundStyle(.secondary)
                 }
@@ -24,10 +25,10 @@ struct ToolScreenView: View {
                     segmented(CleanupFilter.allCases.map { f in (f.rawValue, f == store.cleanupFilter, { store.cleanupFilter = f; store.cleanupIndex = 0 }) })
                 } else if screen == .packages {
                     segmented(PackageFilter.allCases.map { f in (f.rawValue, f == store.packageFilter, { store.packageFilter = f; store.packageIndex = 0 }) })
-                } else {
+                } else if screen == .insights {
                     segmented([7, 30, 90].map { d in ("\(d) days", d == store.insightsDays, { store.insightsDays = d }) })
                 }
-                if screen != .packages {
+                if screen == .cleanup || screen == .insights {
                     circle(screen == .cleanup ? "chart.bar" : "person.2.slash", screen == .cleanup ? "Insights" : "Clean up senders") {
                         store.openTool(screen == .cleanup ? .insights : .cleanup)
                     }
@@ -40,7 +41,7 @@ struct ToolScreenView: View {
             }
             .glassGroup(spacing: 10)
             .padding(.horizontal, layout.margin).padding(.top, 34).padding(.bottom, 12)
-            if screen == .cleanup { CleanupList() } else if screen == .packages { PackagesView() } else { InsightsView() }
+            if screen == .cleanup { CleanupList() } else if screen == .packages { PackagesView() } else if screen == .outbox { OutboxList() } else { InsightsView() }
         }
     }
 

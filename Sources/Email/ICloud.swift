@@ -415,7 +415,9 @@ struct ICloud {
         let r = try await runProcess("/usr/bin/curl", smtpCurlArguments(url: smtp, sender: sender, recipients: rcpts, configFile: cfg.path),
                                      input: raw, timeout: 200)
         guard r.status == 0 else {
-            throw AppError("\(name) couldn't send: \(String(decoding: r.stderr, as: UTF8.self).prefix(200))")
+            let said = String(decoding: r.stderr, as: UTF8.self)
+            throw SendError(outcome: smtpOutcome(exit: r.status, stderr: said, timedOut: r.timedOut),
+                            errorDescription: r.status == 8 ? "\(name) refused the email." : "\(name) couldn't send: \(said.prefix(200))")
         }
         do {
             try await session { c in

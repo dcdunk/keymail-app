@@ -21,9 +21,25 @@ extension AppStore {
                 if remove.contains("INBOX") { confirmLeft(c) }
             } catch {
                 if remove.contains("INBOX") { left[c.id] = nil }
-                report(error); try? await sync(c.account)
+                report(error); undoLabels(c, added: add, removed: remove); try? await sync(c.account)
             }
         }
+    }
+
+    /// The server never got a change, so take it back here too: an email archived offline stayed hidden in Keymail while
+    /// it sat in the inbox everywhere else, because Gmail only reports what changed. Reverses just this change, so a
+    /// later one that's still on its way isn't lost.
+    func undoLabels(_ c: Conversation, added: [String], removed: [String]) {
+        guard !AppFlavor.isDemo else { return }   // demo accounts have no server, so every change "fails"
+        for m in c.messages {
+            guard let now = messages[m.key]?.labelIds else { continue }
+            messages[m.key]?.labelIds = now.filter { !added.contains($0) || m.labelIds.contains($0) }
+                + removed.filter { m.labelIds.contains($0) && !now.contains($0) }
+        }
+        guard removed.contains("INBOX"), c.inInbox else { return }
+        undoStack.removeAll { $0.c.id == c.id && $0.kind == .done }
+        state.autoArchived.removeAll { $0 == c.id }   // Auto Archive tries again once the account answers
+        banner = "Couldn't archive “\(c.latest.subject)”, so it's back in your inbox."
     }
 
     /// This conversation is on its way out of the inbox: downloads already under way must not bring it back (see `keep`).
@@ -95,7 +111,7 @@ extension AppStore {
 
     struct PendingSend { let id = UUID(); let draft: Draft; let remindDays: Int?; let task: Task<Void, Never> }
 
-    /// Closes compose, waits the undo window, then sends. A failure reopens the draft so nothing is lost.
+    /// Closes compose, waits the undo window, then sends through the Outbox, where it stays if it can't go out.
     func sendWithUndo(_ d: Draft, remindDays: Int?) {
         var d = d
         if d.messageId == nil {
@@ -108,13 +124,8 @@ extension AppStore {
             if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000) }
             guard let self, !Task.isCancelled else { return }
             self.pendingSends.removeAll { $0.draft.messageId == d.messageId }
-            do {
-                try await self.send(d, remindDays: remindDays)
-                self.banner = "Sent."
-                await self.tick()
-            } catch {
-                self.giveBack(d, remindDays: remindDays, error: "Not sent: \(error.localizedDescription)")
-            }
+            await self.deliver(self.addToOutbox(d, remindDays: remindDays))
+            await self.tick()
         }
         pendingSends.append(PendingSend(draft: d, remindDays: remindDays, task: task))
         banner = delay > 0 ? "Sending in \(delay)s… ⌘Z to undo." : nil
@@ -145,15 +156,16 @@ extension AppStore {
     }
 
     /// Quitting while an email waits out its undo window: send it now instead of dropping it. If it can't go out,
-    /// it's saved to Drafts so nothing is lost.
+    /// it stays in the Outbox and goes out next time.
     func flushPendingSends() async {
         let waiting = pendingSends
         pendingSends.removeAll()
         for p in waiting {
             p.task.cancel()
-            do { try await send(p.draft, remindDays: p.remindDays) }
-            catch { await saveDraft(ComposeModel(draft: p.draft, context: nil)) }
+            await deliver(addToOutbox(p.draft, remindDays: p.remindDays))
         }
+        // One already on its way gets 20 seconds to finish, or it would read "may have been sent" next time.
+        for _ in 0..<200 where !delivering.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
     }
 
     func undo() {

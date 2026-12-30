@@ -15,6 +15,7 @@ final class SignOutTests: XCTestCase {
         s.scheduled = [ScheduledSend(draft: Draft(from: "Me <alias@me.com>"), at: .now, remindDays: nil),
                        ScheduledSend(draft: Draft(from: a), at: .now, remindDays: nil),
                        ScheduledSend(draft: Draft(from: b), at: .now, remindDays: nil)]
+        s.outbox = [OutboxItem(draft: Draft(from: "Me <alias@me.com>"), remindDays: nil), OutboxItem(draft: Draft(from: b), remindDays: nil)]
         s.signatures = [a: "x", "alias@me.com": "y", b: "z"]
         s.bumped = [a + "|t": .now, b + "|t": .now]; s.importance = [a + "|t": true, "boss@x.com": true]
         s.muted = [a + "|t", b + "|t"]; s.autoArchived = [a + "|t"]
@@ -26,6 +27,7 @@ final class SignOutTests: XCTestCase {
         XCTAssertEqual(s.historyIds, [b: "2"])
         XCTAssertEqual(s.snoozes.map(\.account), [b]); XCTAssertTrue(s.followUps.isEmpty)
         XCTAssertEqual(s.scheduled.map(\.draft.from), [b])
+        XCTAssertEqual(s.outbox.map(\.draft.from), [b])
         XCTAssertEqual(s.signatures, [b: "z"])
         XCTAssertEqual(Array(s.bumped.keys), [b + "|t"]); XCTAssertEqual(s.importance, ["boss@x.com": true])
         XCTAssertEqual(s.muted, [b + "|t"]); XCTAssertTrue(s.autoArchived.isEmpty)

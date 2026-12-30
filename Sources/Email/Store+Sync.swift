@@ -68,6 +68,7 @@ extension AppStore {
     func applyInboxRules() {
         let muted = Set(state.muted), since = state.autoArchiveSince ?? .distantFuture, cats = Set(state.autoArchive)
         for c in allConversations where c.inInbox && !c.isStarred && state.bumped[c.id] == nil {
+            if let until = cooldown[c.account], until > Date() { continue }   // its server isn't answering: archiving now would only bounce back
             if muted.contains(c.id) { modify(c, remove: ["INBOX"]); continue }
             if !cats.isEmpty, c.latest.date > since, let cat = autoArchiveCategory(c.latest), cats.contains(cat),
                !state.autoArchived.contains(c.id) {
@@ -234,18 +235,10 @@ extension AppStore {
             } catch { report(error) }
         }
         for job in state.scheduled where job.at <= now {
-            do {
-                try await send(job.draft, remindDays: job.remindDays)
-                state.scheduled.removeAll { $0.id == job.id }
-            } catch {
-                // A network blip retries quietly. An hour of failures, or a refusal that will never pass (bad address,
-                // too large), stops retrying and hands the email back to you as a draft, instead of a banner every 15s.
-                let transient = (error as? HTTPError)?.isTransient == true || error is URLError || error is NWError
-                if transient && now.timeIntervalSince(job.at) < 3600 { continue }
-                state.scheduled.removeAll { $0.id == job.id }
-                giveBack(job.draft, remindDays: job.remindDays, error: "Your scheduled email wasn't sent: \(error.localizedDescription.prefix(160))")
-            }
+            state.scheduled.removeAll { $0.id == job.id }
+            _ = addToOutbox(job.draft, remindDays: job.remindDays)
         }
+        startOutbox()
         for f in state.followUps where f.due <= now {
             if !isGmail(f.account) {
                 let msgs = messages.values.filter { $0.account == f.account && $0.threadId == f.threadId }

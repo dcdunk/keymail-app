@@ -35,11 +35,11 @@ struct FolderPanel: View {
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
-                    let keys = ["Inbox": "G I", "Starred": "G S", "Drafts": "G D", "Sent": "G T", "Done": "G E", "Reminders": "G H"]
+                    let keys = ["Inbox": "G I", "Starred": "G S", "Drafts": "G D", "Outbox": "G O", "Sent": "G T", "Done": "G E", "Reminders": "G H"]
                     ForEach(Array(AppStore.panelFolders.enumerated()), id: \.element) { i, name in
                         row(name, subtitle: name == "Inbox" ? "Important · Other" : nil,
-                            count: name == "Inbox" ? inboxCount : name == "Reminders" ? store.state.snoozes.filter { store.state.activeAccount == nil || $0.account == store.state.activeAccount }.count : name == "Scheduled" ? store.state.scheduled.count : 0,
-                            key: keys[name] ?? "", on: name == "Inbox" ? store.folder == nil : store.folder == name,
+                            count: name == "Inbox" ? inboxCount : name == "Reminders" ? store.state.snoozes.filter { store.state.activeAccount == nil || $0.account == store.state.activeAccount }.count : name == "Scheduled" ? store.state.scheduled.count : name == "Outbox" ? store.state.outbox.count : 0,
+                            key: keys[name] ?? "", on: store.toolScreen != nil ? name == "Outbox" && store.toolScreen == .outbox : name == "Inbox" ? store.folder == nil : store.folder == name,
                             highlighted: store.sidebarFocused && store.panelIndex == i) { store.activatePanel(i) }
                     }
                     if store.calendarEnabled {

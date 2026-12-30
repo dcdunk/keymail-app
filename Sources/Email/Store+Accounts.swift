@@ -61,7 +61,29 @@ extension AppStore {
         }
     }
 
+    /// Signs out. Gmail emails waiting on a reminder are out of the inbox, and only Keymail knows when to bring them
+    /// back, so they go back first, while Keymail can still reach the account.
     func removeAccount(_ a: String) {
+        let waiting = isGmail(a) && !AppFlavor.isDemo ? state.snoozes.filter { $0.account == a } : []
+        guard !waiting.isEmpty else { forgetAccount(a); return }
+        Task {
+            busy = "Returning reminders to the inbox…"
+            var left = waiting.count
+            do {
+                let g = gmail(a), label = try await g.snoozeLabelId(existing: await labelMap(a))
+                for s in waiting {
+                    do { try await g.modifyThread(s.threadId, add: ["INBOX"], remove: [label]) }
+                    catch let e as HTTPError where e.status == 404 {}   // deleted since: nothing to return
+                    left -= 1
+                }
+            } catch { log("\(a): signing out, reminders not returned: \(error.localizedDescription.prefix(160))") }
+            busy = nil
+            forgetAccount(a)
+            if left > 0 { banner = "Signed out of \(a). \(left) email\(left == 1 ? "" : "s") with reminders couldn't go back to the inbox. Find them in Gmail under the label \(Gmail.snoozeLabel)." }
+        }
+    }
+
+    private func forgetAccount(_ a: String) {
         Keychain.delete(a)
         Keychain.delete(MicrosoftAuth.keychainKey(a)); microsoft.invalidate(a); state.microsoft.removeAll { $0 == a }
         Keychain.delete(ICloud.keychainKey(a))

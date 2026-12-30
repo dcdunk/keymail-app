@@ -113,22 +113,27 @@ struct Gmail {
         return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
     }
 
-    func send(_ d: Draft) async throws -> [String: Any] {
-        var meta: [String: Any] = [:]
-        if let t = d.threadId { meta["threadId"] = t }
-        return try await upload("messages/send", meta: meta, raw: Data(buildRaw(d).utf8))
+    /// Sends a saved draft, which Gmail then deletes: a draft that's gone was sent. One try only, because a retry after a
+    /// lost answer could send it twice.
+    func sendDraft(_ id: String) async throws { _ = try await callOnce("drafts/send", method: "POST", query: [], json: ["id": id]) }
+
+    func draftExists(_ id: String) async throws -> Bool {
+        do { _ = try await call("drafts/\(id)", query: [.init(name: "format", value: "minimal")]); return true }
+        catch let e as HTTPError where e.status == 404 { return false }
     }
 
-    /// Creates or updates a Gmail draft; returns its draft id.
-    func saveDraft(_ d: Draft) async throws -> String {
+    /// Creates or updates a Gmail draft; returns its draft id and conversation.
+    func saveDraft(_ d: Draft) async throws -> (id: String, threadId: String?) {
         var message: [String: Any] = [:]
         if let t = d.threadId { message["threadId"] = t }
         let raw = Data(buildRaw(d).utf8)
+        func thread(_ j: [String: Any]) -> String? { (j["message"] as? [String: Any])?["threadId"] as? String }
         if let id = d.draftId {
-            do { return try await upload("drafts/\(id)", method: "PUT", meta: ["id": id, "message": message], raw: raw)["id"] as? String ?? id }
+            do { let j = try await upload("drafts/\(id)", method: "PUT", meta: ["id": id, "message": message], raw: raw); return (j["id"] as? String ?? id, thread(j)) }
             catch let e as HTTPError where e.status == 404 { /* deleted elsewhere: fall through and recreate */ }
         }
-        return try await upload("drafts", meta: ["message": message], raw: raw)["id"] as? String ?? ""
+        let j = try await upload("drafts", meta: ["message": message], raw: raw)
+        return (j["id"] as? String ?? "", thread(j))
     }
 
     func deleteDraft(_ id: String) async throws { _ = try await call("drafts/\(id)", method: "DELETE") }

@@ -43,6 +43,7 @@ struct SavedState: Codable {
     var snoozes: [Snooze] = []
     var scheduled: [ScheduledSend] = []
     var unsent: [UnsentEmail] = []             // failed or taken-back sends waiting for the open draft to close
+    var outbox: [OutboxItem] = []              // sent, but not confirmed by the server yet
     var followUps: [FollowUp] = []
     var bumped: [String: Date] = [:]
     var historyIds: [String: String] = [:]
@@ -84,8 +85,13 @@ struct SavedState: Codable {
         let c = try d.container(keyedBy: CodingKeys.self)
         func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { ((try? c.decodeIfPresent(T.self, forKey: k)) ?? nil) ?? def }
         let base = SavedState()
-        accounts = v(.accounts, base.accounts); splits = v(.splits, base.splits); snippets = v(.snippets, base.snippets)
-        snoozes = v(.snoozes, base.snoozes); scheduled = v(.scheduled, base.scheduled); unsent = v(.unsent, base.unsent); followUps = v(.followUps, base.followUps)
+        // One entry that can't be read is skipped, not the whole list: a single damaged snippet used to wipe them all.
+        func list<T: Decodable>(_ k: CodingKeys, _ def: [T]) -> [T] {
+            ((try? c.decodeIfPresent([Readable<T>].self, forKey: k)) ?? nil)?.compactMap(\.value) ?? def
+        }
+        accounts = v(.accounts, base.accounts); splits = list(.splits, base.splits); snippets = list(.snippets, base.snippets)
+        snoozes = list(.snoozes, base.snoozes); scheduled = list(.scheduled, base.scheduled); unsent = list(.unsent, base.unsent)
+        outbox = list(.outbox, base.outbox).map(\.afterRestart); followUps = list(.followUps, base.followUps)
         bumped = v(.bumped, base.bumped); historyIds = v(.historyIds, base.historyIds); importance = v(.importance, base.importance)
         activeAccount = v(.activeAccount, base.activeAccount)
         appearance = v(.appearance, base.appearance)
@@ -119,6 +125,12 @@ struct SavedState: Codable {
     }
 }
 
+/// A list entry that may be damaged: nil instead of an error.
+private struct Readable<T: Decodable>: Decodable {
+    let value: T?
+    init(from d: Decoder) { value = try? T(from: d) }
+}
+
 extension SavedState {
     /// Drops everything stored for a signed-out account, including unsent scheduled sends.
     mutating func forget(_ a: String) {
@@ -141,6 +153,7 @@ extension SavedState {
         followUps.removeAll { $0.account == a }
         scheduled.removeAll { mine($0.draft.from) }
         unsent.removeAll { mine($0.draft.from) }
+        outbox.removeAll { mine($0.draft.from) || $0.draft.account == a }
         for k in readyDrafts.keys where ours(k) { readyDrafts[k] = nil }
         packageAIRead = packageAIRead.filter { !ours($0) }
         for k in signatures.keys where mine(k) { signatures[k] = nil }
@@ -263,7 +276,7 @@ final class AppStore: ObservableObject {
     } }
     @Published var panelIndex = 0   // keyboard highlight in the folder panel
 
-    static let panelFolders = ["Inbox", "Starred", "Drafts", "Sent", "Done", "Auto Archived", "Scheduled",
+    static let panelFolders = ["Inbox", "Starred", "Drafts", "Outbox", "Sent", "Done", "Auto Archived", "Scheduled",
                                "Reminders", "Snippets", "Muted", "Spam", "Trash"]
     /// User labels shown under the folders, in the same order the panel draws them.
     var panelLabels: [String] {
@@ -283,6 +296,7 @@ final class AppStore: ObservableObject {
     @Published var sidebarFocused = false
 
     func activatePanel(_ i: Int) {
+        closeTool()   // Packages, Insights and the rest cover the mail: picking a folder leaves them
         if i < Self.panelFolders.count { goFolder(Self.panelFolders[i]) }
         else if panelLabels.indices.contains(i - Self.panelFolders.count) {
             let l = panelLabels[i - Self.panelFolders.count]
@@ -618,6 +632,10 @@ final class AppStore: ObservableObject {
     var lastCalendarRefresh = Date()
     var stickyRow: (tab: String, id: String, index: Int)?   // the opened email keeps its row (see `visible`)
     @Published var pendingSends: [PendingSend] = []
+    var delivering: Set<UUID> = []           // Outbox emails being sent this second, so none is sent twice at once
+    var outboxRun: Task<Void, Never>?
+    @Published var outboxIndex = 0
+    var outboxDeleted: OutboxItem?           // for ⌘Z
     @Published var vacations: [String: Vacation] = [:]
     @Published var needsSettingsAccess: Set<String> = []
     @Published var gmailLabels: [String: [Gmail.Label]] = [:]

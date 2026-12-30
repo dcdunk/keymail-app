@@ -9,7 +9,7 @@ import QuickLook
 /// Quitting (or an update relaunching Keymail) while an email waits out Undo Send sends it first.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let store = AppStore.current, !store.pendingSends.isEmpty else { return .terminateNow }
+        guard let store = AppStore.current, !store.pendingSends.isEmpty || !store.delivering.isEmpty else { return .terminateNow }
         Task { @MainActor in
             await store.flushPendingSends()
             NSApp.reply(toApplicationShouldTerminate: true)
