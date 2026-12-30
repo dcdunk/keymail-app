@@ -41,6 +41,7 @@ extension AppStore {
         case "Drafts": runQuery("in:drafts", title: name)
         case "Spam": runQuery("in:spam", title: name)
         case "Trash": runQuery("in:trash", title: name)
+        case "Outbox": openTool(.outbox)
         case "Scheduled": openPalette("cancel scheduled")
         case "Muted", "Auto Archived":
             folder = name; searchOpen = false; threadOpen = false; selectedID = nil

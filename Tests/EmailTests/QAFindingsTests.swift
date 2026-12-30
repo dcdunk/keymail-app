@@ -143,7 +143,7 @@ final class QAFindingsTests: XCTestCase {
 
     private func draft(_ body: String) -> Draft { var d = Draft(from: me, account: me); d.to = "ann@example.com"; d.subject = body; d.body = body; return d }
     /// Every place Keymail could still be holding an unsent email.
-    private var heldBodies: [String] { [store.composing?.draft.body].compactMap { $0 } + store.pendingSends.map(\.draft.body) + store.state.scheduled.map(\.draft.body) + store.state.unsent.map(\.draft.body) }
+    private var heldBodies: [String] { [store.composing?.draft.body].compactMap { $0 } + store.pendingSends.map(\.draft.body) + store.state.scheduled.map(\.draft.body) + store.state.unsent.map(\.draft.body) + store.state.outbox.map(\.draft.body) }
 
     /// Tests have no sign-in, so every send fails, as it does offline.
     func testAFailedSendDoesNotReplaceTheEmailYouAreWriting() async throws {
@@ -158,7 +158,7 @@ final class QAFindingsTests: XCTestCase {
         store.state.undoSendSeconds = 0
         store.sendWithUndo(draft("first"), remindDays: nil)
         store.sendWithUndo(draft("second"), remindDays: nil)
-        for _ in 0..<100 where !store.pendingSends.isEmpty || store.composing == nil { try await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0..<100 where !store.pendingSends.isEmpty || store.state.outbox.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(Set(heldBodies), ["first", "second"], "neither unsent email is lost")
     }

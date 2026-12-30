@@ -134,7 +134,7 @@ extension AppStore {
             return true
         }
         if cmd, ch == "z", !e.modifierFlags.contains(.shift), !(typingInControl) {
-            if !(toolScreen != nil && undoCleanup()) { undo() }
+            if !(toolScreen == .outbox && undoOutboxDelete()), !(toolScreen != nil && undoCleanup()) { undo() }
             return true
         }
         // ⌘↵ approves the Agentic plan on screen
@@ -186,6 +186,7 @@ extension AppStore {
             if let dest { goFolder(dest); return true }
             if ch == "c", calendarEnabled { openCalendar(); return true }
             if ch == "p" { openTool(.packages); return true }
+            if ch == "o" { openTool(.outbox); return true }
         }
         switch (code, Hotkeys.resolve(ch)) {
         case (53, _):

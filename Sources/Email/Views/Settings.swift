@@ -521,7 +521,7 @@ struct AccountsSettings: View {
         .card(isPresented: $showICloud) { ICloudSheet() }
         .card(isPresented: $showYahoo) { ICloudSheet(yahoo: true) }
         .card(isPresented: $showGoogleSetup, closeButton: true) { SetupView().frame(width: 520, height: 500) }
-        .confirmCard(removing.map { "Remove \($0)?" }, message: "This signs Keymail out of the account and clears its cached mail from this Mac. Nothing is deleted from the server.",
+        .confirmCard(removing.map { "Remove \($0)?" }, message: "This signs Keymail out of the account and clears its cached mail from this Mac. Nothing is deleted from the server. Emails waiting on a reminder go back to the inbox, and anything scheduled or in the Outbox won't be sent.",
                      confirm: "Remove account", icon: "person.crop.circle.badge.minus", cancel: { removing = nil }) {
             if let r = removing { store.removeAccount(r) }; removing = nil
         }

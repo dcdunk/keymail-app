@@ -100,7 +100,9 @@ extension AppStore {
         return n.isEmpty ? from : Address(name: n, email: a.email).formatted
     }
 
-    func send(_ d: Draft, remindDays: Int?) async throws {
+    /// `onHandOver` runs right before the server is told to send, the point after which the email may be out.
+    /// `handedOver`: an earlier try got that far.
+    func send(_ d: Draft, remindDays: Int?, handedOver: Bool = false, onHandOver: (Draft) -> Void = { _ in }) async throws {
         if let bad = invalidRecipients(d).first {
             throw AppError("\"\(bad)\" isn't a complete email address. Fix it and send again.")
         }
@@ -115,7 +117,12 @@ extension AppStore {
             // The autosaved draft (if any) is replaced, not left behind.
             let g = graph(acct)
             let sent = try await g.createDraft(mime: buildRaw(d))
-            try await g.sendDraft(sent.id)
+            onHandOver(d)
+            do { try await g.sendDraft(sent.id) } catch {
+                let e = afterHandOver(error)
+                if sendOutcome(e) != .unconfirmed { try? await g.delete(sent.id) }   // the next try makes a new one
+                throw e
+            }
             if let old = d.draftId { try? await g.delete(old) }   // only once it's sent: a failed send keeps the draft
             if let days = remindDays, !sent.conversationId.isEmpty {
                 state.followUps.append(FollowUp(account: acct, threadId: sent.conversationId, sentAt: Date().addingTimeInterval(-5),
@@ -125,6 +132,7 @@ extension AppStore {
         }
         // The saved draft goes once the email is out. A failed send keeps it (it used to be deleted either way).
         if isICloud(acct) {
+            onHandOver(d)
             try await icloud(acct).send(d)
             Task { await self.deleteDraft(d) }
             if let days = remindDays {
@@ -134,18 +142,35 @@ extension AppStore {
             }
             return
         }
-        let j: [String: Any]
-        do { j = try await gmail(acct).send(d) }
-        catch let e as HTTPError where e.body.contains("Invalid To header") || e.body.contains("Invalid Cc header") {
+        // Saved as a draft first, then sent: Gmail deletes the draft when it sends it, so if the answer gets lost the
+        // draft says whether the email went out.
+        do {
+            let g = gmail(acct)
+            if !handedOver || d.draftId == nil {
+                let saved = try await g.saveDraft(d)
+                guard !saved.id.isEmpty else { throw AppError("Gmail didn't accept the email. Try again.") }
+                d.draftId = saved.id; d.threadId = d.threadId ?? saved.threadId
+            }
+            onHandOver(d)
+            do { try await g.sendDraft(d.draftId!) }
+            catch let e as HTTPError where e.status == 404 {   // no such draft
+                guard handedOver else { throw SendError(outcome: .waiting, errorDescription: "Gmail lost the draft before sending it. Keymail will try again.") }
+                // the earlier try did send it
+            }
+            catch { throw afterHandOver(error) }
+        } catch let e as HTTPError where e.body.contains("Invalid To header") || e.body.contains("Invalid Cc header") {
             // Show exactly what Gmail refused, so a report can name the cause (issue #5).
             let line = buildRaw(d).components(separatedBy: "\r\n").filter { $0.hasPrefix("To:") || $0.hasPrefix("Cc:") }.joined(separator: " · ")
             throw AppError("Gmail rejected the recipients. It received: \(line)")
         }
-        Task { await self.deleteDraft(d) }
-        if let days = remindDays, let thread = j["threadId"] as? String {
-            state.followUps.append(FollowUp(account: acct, threadId: thread, sentAt: Date().addingTimeInterval(-5),
-                                            due: Date().addingTimeInterval(Double(days) * 86400)))
-        }
+        followUp(d, acct: acct, days: remindDays)
+    }
+
+    /// "Remind me if no reply" on a sent Gmail email.
+    func followUp(_ d: Draft, acct: String, days: Int?) {
+        guard let days, let thread = d.threadId else { return }
+        state.followUps.append(FollowUp(account: acct, threadId: thread, sentAt: Date().addingTimeInterval(-5),
+                                        due: Date().addingTimeInterval(Double(days) * 86400)))
     }
 
     // MARK: Drafts (synced to Gmail / iCloud Drafts)
@@ -182,7 +207,7 @@ extension AppStore {
                 return
             }
             if isICloud(acct) { try await icloud(acct).saveDraft(d) }
-            else { model.draft.draftId = try await gmail(acct).saveDraft(d) }
+            else { model.draft.draftId = try await gmail(acct).saveDraft(d).id }
             model.savedNote = "Draft saved"
             log("\(acct): draft saved")
         } catch {

@@ -1444,6 +1444,30 @@ extension CoreFlowsTests {
         XCTAssertFalse(store.calendarOpen); XCTAssertEqual(store.toolScreen, .packages, "G P from the calendar")
     }
 
+    func testOutboxOpensFromThePaletteTheKeyboardAndTheFolderPanel() throws {
+        resetUI(); defer { store.state.outbox = []; store.closeTool(); resetUI() }
+        runCommand("Outbox"); XCTAssertEqual(store.toolScreen, .outbox, "⌘K → Outbox")
+        press("\u{1b}", code: 53); XCTAssertNil(store.toolScreen, "Esc goes back to the inbox")
+        press("g", code: 5); press("o", code: 31); XCTAssertEqual(store.toolScreen, .outbox, "G O from the inbox")
+        press("g", code: 5); press("i", code: 34); XCTAssertNil(store.toolScreen, "G I goes back")
+        press("g", code: 5); press("c", code: 8); press("g", code: 5); press("o", code: 31)
+        XCTAssertFalse(store.calendarOpen); XCTAssertEqual(store.toolScreen, .outbox, "G O from the calendar")
+        store.closeTool()
+        store.activatePanel(try XCTUnwrap(AppStore.panelFolders.firstIndex(of: "Outbox"))); XCTAssertEqual(store.toolScreen, .outbox, "the folder panel")
+        store.activatePanel(try XCTUnwrap(AppStore.panelFolders.firstIndex(of: "Sent"))); XCTAssertNil(store.toolScreen, "another folder leaves it")
+        XCTAssertEqual(store.folder, "Sent")
+
+        for s in ["one", "two"] { var d = Draft(from: me); d.to = "maya@northwind.co"; d.subject = s; _ = store.addToOutbox(d, remindDays: nil) }
+        for i in store.state.outbox.indices { store.state.outbox[i].status = .refused }
+        store.openTool(.outbox)
+        press("j", code: 38); XCTAssertEqual(store.currentOutboxItem?.draft.subject, "two", "J moves down")
+        press("k", code: 40); XCTAssertEqual(store.currentOutboxItem?.draft.subject, "one", "K moves up")
+        press("#", code: 20); XCTAssertEqual(store.state.outbox.map(\.draft.subject), ["two"], "# deletes")
+        press("z", code: 6, .command); XCTAssertEqual(store.state.outbox.count, 2, "⌘Z brings it back")
+        store.outboxIndex = 0
+        press("s", code: 1); XCTAssertEqual(store.state.outbox.count, 2, "S tries again; with no sign-in it stays")
+    }
+
     func testTopBarPackagesButtonOpensPackagesAndCountsTodaysDeliveries() {
         XCTAssertEqual(PackagesButton.arrivingToday(store), 2, "the badge counts the two sample packages due today")
         store.openTool(.packages)       // what the top-bar parcel button runs

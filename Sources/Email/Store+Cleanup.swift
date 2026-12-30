@@ -3,7 +3,7 @@ import SwiftUI
 import EmailCore
 
 /// Screens opened from ⌘K that take the inbox's place.
-enum ToolScreen { case cleanup, insights, packages }
+enum ToolScreen { case cleanup, insights, packages, outbox }
 
 enum CleanupFilter: String, CaseIterable {
     case most = "Most mail", never = "Never read", newsletters = "Newsletters", kept = "Kept"
@@ -23,7 +23,7 @@ extension AppStore {
 
     func openTool(_ t: ToolScreen) {
         closeCalendar(); threadOpen = false; paletteOpen = false
-        cleanupIndex = 0; cleanupSelected = []; cleanupDone = [:]; packageIndex = 0
+        cleanupIndex = 0; cleanupSelected = []; cleanupDone = [:]; packageIndex = 0; outboxIndex = 0
         toolScreen = t
         if t == .packages { Task { await refreshLiveTracking() } }
     }
@@ -103,9 +103,11 @@ extension AppStore {
             if ch == "i" { closeTool(); return true }
             if ch == "c", calendarEnabled { openCalendar(); return true }
             if ch == "p" { openTool(.packages); return true }
+            if ch == "o" { openTool(.outbox); return true }
         }
         if ch == "g" { pendingG = Date(); return true }
         if toolScreen == .packages { return handlePackagesKey(code: code, ch: ch) }
+        if toolScreen == .outbox { return handleOutboxKey(code: code, ch: ch) }
         guard toolScreen == .cleanup else { return false }
         let list = cleanupSenders
         let cur = list.indices.contains(cleanupIndex) ? list[cleanupIndex].email : nil

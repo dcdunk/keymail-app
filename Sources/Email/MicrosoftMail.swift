@@ -12,7 +12,7 @@ struct GraphMail {
     /// folders (archive, delete, undo all rely on that). Waits and retries when Microsoft says "slow down".
     @discardableResult
     func call(_ pathOrURL: String, method: String = "GET", json: [String: Any]? = nil,
-              raw: (body: Data, type: String)? = nil) async throws -> [String: Any] {
+              raw: (body: Data, type: String)? = nil, sending: Bool = false) async throws -> [String: Any] {
         let url = URL(string: pathOrURL.hasPrefix("https://") ? pathOrURL : Self.base + pathOrURL)!
         for attempt in 0..<4 {
             var req = URLRequest(url: url)
@@ -29,7 +29,7 @@ struct GraphMail {
             let (data, resp) = try await GoogleNet.session.data(for: req)
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if status == 401, attempt == 0 { await auth.invalidate(account); continue }   // token went stale: refresh once
-            if [429, 503, 504].contains(status), attempt < 3 {
+            if status == 429 || !sending && [503, 504].contains(status), attempt < 3 {   // a send with no clear answer may be out: never repeat it
                 let wait = Double((resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? pow(2, Double(attempt + 1))
                 try await Task.sleep(for: .seconds(min(wait, 30)))
                 continue
@@ -162,7 +162,7 @@ struct GraphMail {
     }
 
     /// Sends a saved draft. Microsoft files the copy in Sent Items.
-    func sendDraft(_ id: String) async throws { try await call("/messages/\(id)/send", method: "POST") }
+    func sendDraft(_ id: String) async throws { try await call("/messages/\(id)/send", method: "POST", sending: true) }
 
     func delete(_ id: String) async throws { try await call("/messages/\(id)", method: "DELETE") }
 

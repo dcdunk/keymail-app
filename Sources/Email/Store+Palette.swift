@@ -53,6 +53,14 @@ extension AppStore {
             }
             return list
         }
+        if toolScreen == .outbox {
+            list = [Command(title: "Go to Inbox", key: "Esc") { self.closeTool() }]
+            if let i = currentOutboxItem {
+                list += [Command(title: "Send now", key: "S") { self.sendNow(i) }, Command(title: "Edit email", key: "↵") { self.editOutbox(i) },
+                         Command(title: "Delete from Outbox", key: "#") { self.deleteFromOutbox(i) }]
+            }
+            return list
+        }
         if let t = toolScreen {
             list = [Command(title: "Go to Inbox", key: "Esc") { self.closeTool() },
                     Command(title: t == .cleanup ? "Insights" : "Clean up senders") { self.openTool(t == .cleanup ? .insights : .cleanup) }]
@@ -66,6 +74,7 @@ extension AppStore {
         list.append(Command(title: "Clean up senders") { self.openTool(.cleanup) })
         list.append(Command(title: "Insights") { self.openTool(.insights) })
         list.append(Command(title: "Packages", key: "G P") { self.openTool(.packages) })
+        list.append(Command(title: "Outbox", key: "G O") { self.openTool(.outbox) })
         list.append(Command(title: "Add a package") { self.openTool(.packages); self.newPackage() })
         if calendarEnabled { list.append(Command(title: "Go to Calendar", key: "G C") { self.openCalendar() }) }
         if let c = selected, readyDraft(c) != nil {
